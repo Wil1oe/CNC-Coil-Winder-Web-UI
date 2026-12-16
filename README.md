@@ -3,6 +3,8 @@
 Runs real ESP32-C3 firmware in a patched QEMU, drives a model of the coil winder (carriage on an 8 mm / 1 mm-lead screw, spindle,
 two limit switches, two TMC2208 drivers on STEP/DIR/EN) and shows the result in a 3D viewer in the browser.
 
+![The simulator UI: 3D viewer, run panel and player](docs/ui.png)
+
     cd sim
     ./start.sh [port]      # web UI on all interfaces, default 8731; prints localhost / LAN / tailnet URLs
     ./run_tests.sh         # model tests, GLB checks, firmware host run, trace replay, reply-frame decode
