@@ -23,7 +23,7 @@ if (!process.env.SIM_URL) {
 }
 
 // only these simulator endpoints are reachable through the designer
-const PROXY = { '/api/status': 'GET', '/api/timeline': 'GET', '/api/machine': 'GET', '/api/wind': 'POST', '/api/stop': 'POST' };
+const PROXY = { '/api/status': 'GET', '/api/timeline': 'GET', '/api/machine': 'GET', '/api/wind': 'POST', '/api/move': 'POST', '/api/stop': 'POST' };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
 const MAX_BODY = 2e6;
 

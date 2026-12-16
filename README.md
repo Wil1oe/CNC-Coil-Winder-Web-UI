@@ -17,6 +17,11 @@ on a network you trust; `COIL_TOKEN` protects run and stop.
 
 Turns per layer = coil length / insulated diameter, rounded down.
 
+## Several bobbins
+Add or copy bobbins; each has its own shape, wire and layers. They sit along the shaft with the gap you set (3 mm minimum).
+The designer sends coil 1, a carriage move (s-curve, spindle stopped), coil 2, and so on. **Run** does them all, or one at a
+time with a **Next bobbin** button. The page sends each step, so keep it open while it runs.
+
 ## What the firmware gets
 One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART frame). The wire speed is held constant by
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.

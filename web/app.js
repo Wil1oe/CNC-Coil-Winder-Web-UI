@@ -2,19 +2,43 @@ import * as THREE from 'three';
 import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from '/sim/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { applySpindleEndShift } from '/sim/modelmods.js';
-import { sCurveSteps, buildWindFrame } from '/sim/scurve.js';
-import { buildCoil, coilHeader, outline, DEFAULT_DESIGN } from './coil.js';
+import { sCurveSteps, buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
+import { buildSequence, sequenceHeader, outline, DEFAULT_DESIGN, DEFAULT_JOB, MAX_BOBBINS } from './coil.js';
 
 const $ = (id) => document.getElementById(id);
-const design = { ...DEFAULT_DESIGN, ...JSON.parse(localStorage.coilDesign || '{}') };
+const saved = JSON.parse(localStorage.coilJob || 'null') || { bobbins: [JSON.parse(localStorage.coilDesign || '{}')] };
+const settings = { ...DEFAULT_JOB, ...saved, bobbins: saved.bobbins.map((b) => ({ ...DEFAULT_DESIGN, ...b })) };
+let selected = 0, design = settings.bobbins[0];                  // `design`: the bobbin being edited
 let machine = { timer_hz: 1000000, mp_max: 2048, steps_per_rev: 800, carriage_steps_per_mm: 800 };   // replaced by /api/machine
-let built = null, status = null;
+let seq = null, built = null, status = null;                     // built: the selected bobbin's part of seq
 
 // ---------------------------------------------------------------- form
-const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'offsetMm', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
-for (const k of [...NUMS, 'shape']) {
-  const el = $(k); el.value = design[k] ?? '';
-  el.oninput = () => { design[k] = k === 'shape' ? el.value : el.value === '' ? (k === 'insulatedMm' ? null : NaN) : +el.value; update(); };
+const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
+const JOB = ['offsetMm', 'gapMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0', 'runMode'];
+function fillForm() { for (const k of [...NUMS, 'shape']) $(k).value = design[k] ?? ''; }
+for (const k of [...NUMS, 'shape']) $(k).oninput = () => { const e = $(k); design[k] = k === 'shape' ? e.value : e.value === '' ? (k === 'insulatedMm' ? null : NaN) : +e.value; update(); };
+for (const k of JOB) { $(k).value = settings[k]; $(k).oninput = () => { const e = $(k); settings[k] = k === 'runMode' ? e.value : e.value === '' ? NaN : +e.value; update(); }; }
+function select(i) { selected = i; design = settings.bobbins[i]; fillForm(); rebuild(); }
+$('add').onclick = () => { if (settings.bobbins.length < MAX_BOBBINS) { settings.bobbins.push({ ...DEFAULT_DESIGN }); select(settings.bobbins.length - 1); } };
+$('copy').onclick = () => { if (settings.bobbins.length < MAX_BOBBINS) { settings.bobbins.splice(selected + 1, 0, { ...design }); select(selected + 1); } };
+$('del').onclick = () => { if (settings.bobbins.length > 1) { settings.bobbins.splice(selected, 1); select(Math.max(0, selected - 1)); } };
+function drawTabs() {
+  $('tabs').replaceChildren(...settings.bobbins.map((_, i) => { const b = document.createElement('button'); b.textContent = i + 1; b.className = i === selected ? 'sel' : ''; b.onclick = () => select(i); return b; }));
+  $('btitle').textContent = `Bobbin ${selected + 1}`;
+}
+/** Side view of the shaft: distances from the home position, bobbins to scale. */
+function drawShaft() {
+  const g = $('shaft'); g.replaceChildren();
+  const add = (tag, a) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); g.appendChild(e); return e; };
+  add('rect', { x: 0, y: 18, width: 145, height: 4, fill: '#c9d1d9' });
+  const reach = (machine.homed_steps ?? 132.8 * machine.carriage_steps_per_mm) / machine.carriage_steps_per_mm;
+  add('line', { x1: reach, y1: 4, x2: reach, y2: 36, stroke: '#ff7b72', 'stroke-dasharray': '2 2', 'stroke-width': .7 });
+  (seq?.bobbins || []).forEach((b, i) => {
+    if (!b.stats) return;
+    const h = Math.min(18, b.stats.outerMm), r = add('rect', { x: b.startMm, y: 20 - h, width: b.stats.travelMm, height: 2 * h, fill: '#b8732f', stroke: i === selected ? '#4ea1ff' : '#6c7a89', 'stroke-width': i === selected ? 1.5 : .7, style: 'cursor:pointer' });
+    r.onclick = () => select(i);
+    add('text', { x: b.startMm + b.stats.travelMm / 2, y: 22, fill: '#fff', 'font-size': 7, 'text-anchor': 'middle' }).textContent = i + 1;
+  });
 }
 
 // ---------------------------------------------------------------- cross-section editor
@@ -64,27 +88,34 @@ svg.addEventListener('pointerup', () => { drag = null; update(); });
 let updateTimer = 0;
 function update() { clearTimeout(updateTimer); drawSection(); updateTimer = setTimeout(rebuild, 60); }
 function rebuild() {
-  localStorage.coilDesign = JSON.stringify(design);
-  built = buildCoil(design, machine, sCurveSteps);
-  drawSection();
-  const s = built.stats;
-  $('stats').innerHTML = s ? `${s.turnsPerLayer} turns per layer, ${s.totalTurns} total<br>wire ${s.wireMm.toFixed(3)} mm (bare ${s.bareMm.toFixed(3)}), ${s.lengthM.toFixed(2)} m<br>` +
-    `winding width ${s.travelMm.toFixed(2)} mm, outer radius ${s.outerMm.toFixed(1)} mm<br>spindle ${s.rpmFirst.toFixed(0)} rpm → ${s.rpmLast.toFixed(0)} rpm<br>` +
-    `winding time ${s.seconds.toFixed(1)} s (simulating takes about ${Math.ceil((s.seconds + 100) * 3 / 60)} min with homing)` : '';
-  const msg = [...built.errors.map((e) => `<div class="err">${e}</div>`), ...built.warnings.map((w) => `<div class="warn">${w}</div>`)];
-  if (s && clearance && s.outerMm > clearance) msg.push(`<div class="warn">outer radius ${s.outerMm.toFixed(1)} mm would hit the frame below the spindle (about ${clearance.toFixed(1)} mm clear)</div>`);
+  localStorage.coilJob = JSON.stringify(settings);
+  seq = buildSequence(settings.bobbins, settings, machine, sCurveSteps);
+  built = seq.bobbins[selected] || null;
+  drawTabs(); drawShaft(); drawSection();
+  const s = built?.stats, all = seq.bobbins.filter((b) => b.stats);
+  const time = all.reduce((t, b) => t + b.stats.seconds, 0);
+  $('stats').innerHTML = (s ? `<b>bobbin ${selected + 1}</b> at ${built.startMm.toFixed(1)} mm from home<br>${s.turnsPerLayer} turns per layer, ${s.totalTurns} total<br>wire ${s.wireMm.toFixed(3)} mm (bare ${s.bareMm.toFixed(3)}), ${s.lengthM.toFixed(2)} m<br>` +
+    `winding width ${s.travelMm.toFixed(2)} mm, outer radius ${s.outerMm.toFixed(1)} mm<br>spindle ${s.rpmFirst.toFixed(0)} rpm → ${s.rpmLast.toFixed(0)} rpm<br>` : '') +
+    (all.length ? `${all.length} bobbin${all.length > 1 ? 's' : ''}: winding time ${time.toFixed(1)} s (simulating takes about ${Math.ceil((time + 100) * 3 / 60)} min with homing)` : '');
+  const msg = [...seq.errors.map((e) => `<div class="err">${e}</div>`), ...seq.warnings.map((w) => `<div class="warn">${w}</div>`)];
+  seq.bobbins.forEach((b, i) => { if (b.stats && clearance && b.stats.outerMm > clearance) msg.push(`<div class="warn">bobbin ${i + 1}: outer radius ${b.stats.outerMm.toFixed(1)} mm would hit the frame below the spindle (about ${clearance.toFixed(1)} mm clear)</div>`); });
   $('msg').innerHTML = msg.join('');
-  const c = built.coil;
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
-  $('struct').textContent = c ? Object.entries(c).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n') : '';
+  $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
+    Object.entries(st.coil || st.move).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n')).join('\n\n');
   buttons();
 }
 const busy = () => status && (status.state === 'building' || status.state === 'running');
-function buttons() { const ok = !!built?.coil; $('run').disabled = !ok || busy(); for (const id of ['dljson', 'dlh', 'dlbin']) $(id).disabled = !ok; }
+function buttons() {
+  const ok = !!seq?.steps.length, active = !!job?.live;
+  $('run').disabled = !ok || active || busy(); for (const id of ['dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
+  $('next').hidden = !job?.waiting; $('next').disabled = busy();
+  if (job?.waiting) $('next').textContent = `▶ Next bobbin (${job.steps[job.i].index + 1} of ${job.bobbins.length})`;
+}
 function download(name, data) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
-$('dljson').onclick = () => download('coil.json', JSON.stringify({ design, coil: built.coil }, null, 1));
-$('dlh').onclick = () => download('coil_design.h', coilHeader(built.coil));
-$('dlbin').onclick = () => download('coil_wind.bin', buildWindFrame(built.coil));
+$('dljson').onclick = () => download('coils.json', JSON.stringify({ settings, steps: seq.steps }, null, 1));
+$('dlh').onclick = () => download('coil_design.h', sequenceHeader(seq.steps));
+$('dlbin').onclick = () => download('coil_frames.bin', new Blob(seq.steps.map((s) => s.type === 'wind' ? buildWindFrame(s.coil) : buildMoveFrame(s.move))));
 
 // ---------------------------------------------------------------- 3D: the simulator's winder model + bobbin + wire feed
 const viewEl = $('view');
@@ -117,13 +148,12 @@ box(4, 4, 34, 0, 30, 22, green);
 const wireMat = new THREE.LineBasicMaterial({ color: 0xffb35c });
 const lead = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), wireMat); lead.frustumCulled = false; scene.add(lead);
 
-let bobbin = null, wound = null;                                  // {group, mesh, turns, contact outline}
-function removeBobbin() { if (bobbin) { scene.remove(bobbin.group); bobbin.group.traverse((o) => o.geometry?.dispose()); bobbin = null; } }
-/** Adds the bobbin for `job` (design + struct as sent) to the model, with its wire geometry ready to be revealed. */
-function addBobbin(job) {
-  removeBobbin();
-  const { design: d, coil: c } = job, wire = c.wire_diameter_um / 1000, length = c.turns_per_layer * wire;
-  const group = new THREE.Group(); group.position.set(feedX + c.start_offset_steps / c.carriage_steps_per_mm, AXIS.y, AXIS.z);
+let shown = [];                                                  // bobbins fitted to the model
+function removeBobbins() { for (const b of shown) { scene.remove(b.group); b.group.traverse((o) => o.geometry?.dispose()); } shown = []; }
+/** Adds one bobbin (design + struct as sent) at startMm from the home feed position. phase: spindle angle (deg) when its winding starts. */
+function addBobbin(d, c, startMm, phase) {
+  const wire = c.wire_diameter_um / 1000, length = c.turns_per_layer * wire;
+  const group = new THREE.Group(); group.position.set(feedX + startMm, AXIS.y, AXIS.z);
   const solid = (h, x0, x1, color) => {                           // extrude the outline (in the y-z plane) from x0 to x1
     const shape = new THREE.Shape(outline(d, h, 120).map(([u, v]) => new THREE.Vector2(u, v)));
     shape.holes.push(new THREE.Path().absarc(0, 0, 3.98, 0, 2 * Math.PI, true));
@@ -139,8 +169,8 @@ function addBobbin(job) {
   for (let l = 0; l < c.layer_count; l++) {
     const ring = outline(d, wire * (l + 0.5), 360);
     for (let i = 0; i < c.turns_per_layer * per; i++) {
-      const turn = i / per, frac = turn - Math.floor(turn);
-      const contact = contactPoint(ring, sign * frac * 2 * Math.PI);          // where the wire meets the bobbin at this angle
+      const turn = i / per, total = l * c.turns_per_layer + turn;
+      const contact = contactPoint(ring, phase * Math.PI / 180 + sign * total * 2 * Math.PI);   // where the wire meets the bobbin then
       const x = l % 2 ? length - wire / 2 - turn * wire : wire / 2 + turn * wire;
       pts.push(new THREE.Vector3(Math.max(0, Math.min(length, x)), contact[0], contact[1]));
     }
@@ -149,8 +179,14 @@ function addBobbin(job) {
   curve.getPointAt = curve.getPoint; curve.getTangentAt = (t, target) => curve.getTangent(t, target);
   const tube = new THREE.TubeGeometry(curve, pts.length - 1, Math.max(wire / 2, 0.08), 5, false);
   const mesh = new THREE.Mesh(tube, std(0xd9822b, { metalness: .6, roughness: .35 })); mesh.frustumCulled = false; group.add(mesh);
+  mesh.geometry.setDrawRange(0, 0);
   scene.add(group);
-  bobbin = { group, mesh, turns: c.turns_per_layer * c.layer_count, c, d, wire, length };
+  shown.push({ group, mesh, turns: c.turns_per_layer * c.layer_count, c, d, wire, length });
+}
+function fitBobbins() {
+  removeBobbins();
+  let phase = job.a0;
+  job.bobbins.forEach((b) => { addBobbin(b.design, b.coil, b.startMm, phase); phase += (b.coil.spindle_dir ? 1 : -1) * b.coil.turns_per_layer * b.coil.layer_count * 360; });
 }
 /** Point of the outline (in bobbin coordinates) that faces the eyelet when the bobbin has turned by `angle`. */
 function contactPoint(ring, angle) {
@@ -175,7 +211,7 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
 
 // ---------------------------------------------------------------- simulation: send, follow the timeline, replay
 let TL = { t: [], x: [], a: [], p: [] }, runId = 0, events = 0, polling = false;
-let job = null;                                                  // {design, coil, baseN, a0}
+let job = null;                                                  // {steps, i, bobbins, marks, baseN, a0, live, waiting}
 const play = { t: 0, playing: false, speed: 1 };
 let token = localStorage.coilToken || '';
 
@@ -185,31 +221,68 @@ async function api(url, opts = {}) {
   const text = await r.text(); let body; try { body = JSON.parse(text); } catch { body = { ok: false, error: text }; }
   return { ok: r.ok, body };
 }
-$('run').onclick = async () => {
-  if (!built?.coil) return;
-  $('run').disabled = true; $('result').textContent = '';
-  const sent = { design: structuredClone(design), coil: built.coil };
-  await poll();                                                  // so the new run starts at the end of what is recorded
-  const before = { n: TL.t.length, run: runId, a0: TL.a.at(-1) ?? 0 };
-  const r = await api('/api/wind', { method: 'POST', body: JSON.stringify({ coil: sent.coil }) });
-  if (!r.ok) { $('result').innerHTML = `<div class="err">${r.body.error}</div>`; buttons(); return; }
-  job = { ...sent, baseN: r.body.reused ? before.n : 0, a0: r.body.reused ? before.a0 : 0, run: r.body.reused ? before.run : null, live: true };
-  removeBobbin(); play.t = 0; play.playing = false;
+/** Sends the next struct of the job (a coil or a carriage move). */
+async function send() {
+  const j = job, step = j.steps[j.i];
+  j.waiting = false; j.sending = true; buttons();
+  await poll();                                                  // so the step starts at the end of what is recorded
+  const before = { n: TL.t.length, t: TL.t.at(-1) ?? 0, run: runId, a: TL.a.at(-1) ?? 0 };
+  const r = await api(step.type === 'wind' ? '/api/wind' : '/api/move', { method: 'POST',
+    body: JSON.stringify(step.type === 'wind' ? { coil: step.coil, continue: j.i > 0 } : { move: step.move, continue: true }) });
+  if (job !== j) return;
+  j.sending = false;
+  if (!r.ok) { fail(r.body.error); return; }
+  if (j.i === 0) { j.baseN = r.body.reused ? before.n : 0; j.a0 = r.body.reused ? before.a : 0; j.run = r.body.reused ? before.run : null; }
+  if (step.type === 'wind') j.marks[step.index] = { t0: j.i === 0 && !r.body.reused ? 0 : before.t, t1: Infinity };
+  status = null; await poll();                                   // only a status read after the send may end this step
+  if (job !== j) return;
+  j.sent = true; buttons();
+}
+function fail(msg) { job.live = false; job.waiting = false; $('result').insertAdjacentHTML('beforeend', `<h2 class="err">FAIL</h2><div class="err">${msg}</div>`); buttons(); }
+$('run').onclick = () => {
+  if (!seq?.steps.length) return;
+  $('result').textContent = '';
+  const bobbins = seq.bobbins.map((b, i) => ({ design: structuredClone(settings.bobbins[i]), coil: seq.steps.find((s) => s.type === 'wind' && s.index === i).coil, startMm: b.startMm }));
+  job = { steps: structuredClone(seq.steps), i: 0, bobbins, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
+  removeBobbins(); play.t = 0; play.playing = false;
+  send(); buttons();
 };
-$('stop').onclick = async () => { await api('/api/stop', { method: 'POST' }); if (job) job.live = false; };
+$('next').onclick = () => { if (job?.waiting) send(); };
+$('stop').onclick = async () => { await api('/api/stop', { method: 'POST' }); if (job) { job.live = false; job.waiting = false; } buttons(); };
 
 async function poll() {
-  if (polling) return; polling = true;
+  if (polling) { await new Promise((r) => setTimeout(r, 100)); return poll(); }
+  polling = true;
   try {
     const s = await api('/api/status'); if (s.ok) status = s.body;
     const r = await api(`/api/timeline?from=${TL.t.length}&run=${runId}`);
     if (r.ok) {
       const j = r.body;
-      if (j.run !== runId) { runId = j.run; TL = { t: [], x: [], a: [], p: [] }; if (job) { if (job.run === null) job.run = j.run; else if (job.run !== j.run) job = null; } }
+      if (j.run !== runId) { runId = j.run; TL = { t: [], x: [], a: [], p: [] }; if (job?.sent) { if (job.run === null) job.run = j.run; else if (job.run !== j.run) job = null; } }
       if (j.from === TL.t.length) for (const k of ['t', 'x', 'a', 'p']) for (const v of j[k]) TL[k].push(v);
       events = j.events;
     }
   } finally { polling = false; }
+}
+/** A step of the job has ended: record it and go on. */
+function stepDone(s) {
+  const step = job.steps[job.i], r = s.runReply, fails = s.sim?.failures || [];
+  const pass = s.result === 'PASS' && !fails.length;
+  const name = step.type === 'wind' ? `bobbin ${step.index + 1}` : `move to bobbin ${step.index + 1}`;
+  if (step.type === 'wind') job.marks[step.index].t1 = TL.t.at(-1) ?? 0;
+  if (!fitted() && carriage) { fitBobbins(); job.fitted = true; }
+  $('result').insertAdjacentHTML('beforeend', `<div class="${pass ? 'ok' : 'err'}">${pass ? '✓' : '✗'} ${name}` + (r ? `: carriage ${r.cDone}/${r.cExpected}, spindle ${r.sDone}/${r.sExpected} steps` : '') + '</div>');
+  if (!pass) { fail([s.error, ...fails].filter(Boolean).join('; ') || 'the run did not pass'); return; }
+  job.i++; job.sent = false;
+  if (job.i >= job.steps.length) { job.live = false; finished(); return; }
+  if (settings.runMode === 'step' && step.type === 'wind') { job.waiting = true; return; }   // pause after each bobbin
+  send();
+}
+const fitted = () => job.fitted;
+function finished() {
+  const turns = job.bobbins.reduce((n, b) => n + b.coil.turns_per_layer * b.coil.layer_count, 0);
+  $('result').insertAdjacentHTML('beforeend', `<h2 class="ok">PASS</h2>${job.bobbins.length} bobbin${job.bobbins.length > 1 ? 's' : ''}, ${turns} turns`);
+  play.t = TL.t[job.baseN] ?? 0; play.playing = true;
 }
 async function tick() {
   await poll();
@@ -218,23 +291,13 @@ async function tick() {
     $('progress').value = s.progress || 0;
     $('phase').textContent = `${s.phase || s.state}${s.state === 'building' || s.state === 'running' ? ` · ${Math.round(s.elapsedMs / 1000)} s` : ''}`;
     $('console').textContent = (s.state === 'building' ? (s.buildLog || []).join('\n') : s.uart || '').slice(-4000);
-    if (job?.live) {
-      if (!bobbin && carriage && (s.state === 'running' && s.cmd !== 'boot')) { addBobbin(job); play.playing = true; }   // simulation is running: fit the bobbin
-      if (s.state === 'ready' && s.result || s.state === 'error' || s.state === 'stopped') { job.live = false; report(s); }
+    if (job?.live && job.sent) {
+      if (!job.fitted && carriage && s.state === 'running' && s.cmd !== 'boot') { fitBobbins(); job.fitted = true; play.playing = true; }   // simulation is running: fit the bobbins
+      if (s.state === 'ready' && s.result || s.state === 'error' || s.state === 'stopped') stepDone(s);
     }
   }
   buttons();
   setTimeout(tick, 700);
-}
-function report(s) {
-  if (!bobbin && carriage) addBobbin(job);
-  const c = job.coil, r = s.runReply, fails = s.sim?.failures || [];
-  const pass = s.result === 'PASS' && !fails.length;
-  const end = TL.a.at(-1) ?? 0, turns = Math.abs(end - job.a0) / 360;
-  $('result').innerHTML = `<h2 class="${pass ? 'ok' : 'err'}">${pass ? 'PASS' : 'FAIL'}</h2>` + (s.error ? `<div class="err">${s.error}</div>` : '') + fails.map((f) => `<div class="err">${f}</div>`).join('') +
-    `spindle turned ${turns.toFixed(2)} of ${c.turns_per_layer * c.layer_count} turns<br>` +
-    (r ? `firmware: carriage ${r.cDone}/${r.cExpected} steps, spindle ${r.sDone}/${r.sExpected} steps` : 'no run reply from the firmware');
-  play.t = TL.t[job.baseN] ?? 0; play.playing = true;
 }
 
 // ---------------------------------------------------------------- player
@@ -250,35 +313,43 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   const have = job && TL.t.length > job.baseN;
-  let x = NEAR_X + 45.5, angle = 0, turns = 0;
+  let x = NEAR_X + 45.5, angle = 0;
   if (have) {
     const [t0, t1] = range();
     if (play.t < t0) play.t = t0;
     if (play.playing && !seeking) { play.t = Math.min(t1, play.t + dt * 1e9 * play.speed); if (play.t >= t1 && !job.live) { play.playing = false; play.t = t0; } }
     const i = sampleAt(play.t);
-    x = TL.x[i]; angle = TL.a[i]; turns = Math.abs(angle - job.a0) / 360;
+    x = TL.x[i]; angle = TL.a[i];
     if (!seeking) $('seek').value = Math.round((play.t - t0) / (t1 - t0) * 1000);
     $('time').textContent = `${((play.t - t0) / 1e9).toFixed(1)} / ${((t1 - t0) / 1e9).toFixed(1)} s`;
-    const c = job.coil, layer = Math.min(c.layer_count, Math.floor(turns / c.turns_per_layer) + 1);
-    $('hud').textContent = `turns ${turns.toFixed(2)} / ${c.turns_per_layer * c.layer_count}\nlayer ${layer} / ${c.layer_count}\ncarriage ${(x - NEAR_X).toFixed(2)} mm from home\nplayback ${(play.speed)}×`;
   }
   $('play').textContent = play.playing ? '⏸' : '▶';
   if (carriage) {
     carriage.position.x = x;
     screw.rotation.x = x * Math.PI * 2;
     for (const s of spindle) s.rotation.x = angle * Math.PI / 180;
-    const fx = feedX + (x - NEAR_X);
+    const fx = feedX + (x - NEAR_X), rad = angle * Math.PI / 180;
     feed.position.set(fx, 0, 0);
     const eyeW = new THREE.Vector3(fx, EYE.y, EYE.z), end = eyeW.clone();
-    if (bobbin) {
-      const rad = angle * Math.PI / 180; bobbin.group.rotation.x = rad;
-      bobbin.mesh.geometry.setDrawRange(0, Math.floor(Math.min(1, turns / bobbin.turns) * (bobbin.mesh.geometry.index.count / 30)) * 30);
-      const layer = Math.min(bobbin.c.layer_count - 1, Math.floor(turns / bobbin.c.turns_per_layer));
-      const p = contactPoint(outline(bobbin.d, bobbin.wire * (layer + .5), 180), rad);
-      end.set(Math.max(bobbin.group.position.x, Math.min(bobbin.group.position.x + bobbin.length, fx)),
+    let winding = null, turnsNow = 0, phaseDeg = job?.a0 ?? 0, hud = [];
+    shown.forEach((b, i) => {
+      const mark = job?.marks[i], sign = b.c.spindle_dir ? 1 : -1;
+      let turns = 0;
+      if (mark && have && play.t >= mark.t0) turns = play.t >= mark.t1 ? b.turns : Math.max(0, Math.min(b.turns, sign * (angle - phaseDeg) / 360));
+      if (mark && have && play.t >= mark.t0 && play.t < mark.t1) { winding = b; turnsNow = turns; hud = [`bobbin ${i + 1} / ${shown.length}`]; }
+      phaseDeg += sign * b.turns * 360;
+      b.group.rotation.x = rad;
+      b.mesh.geometry.setDrawRange(0, Math.floor(turns / b.turns * (b.mesh.geometry.index.count / 30)) * 30);
+    });
+    if (winding) {
+      const layer = Math.min(winding.c.layer_count - 1, Math.floor(turnsNow / winding.c.turns_per_layer));
+      hud.push(`turns ${turnsNow.toFixed(2)} / ${winding.turns}`, `layer ${layer + 1} / ${winding.c.layer_count}`);
+      const p = contactPoint(outline(winding.d, winding.wire * (layer + .5), 180), rad);
+      end.set(Math.max(winding.group.position.x, Math.min(winding.group.position.x + winding.length, fx)),
         AXIS.y + p[0] * Math.cos(rad) - p[1] * Math.sin(rad), AXIS.z + p[0] * Math.sin(rad) + p[1] * Math.cos(rad));
     }
-    lead.visible = !!bobbin;
+    if (have) $('hud').textContent = [...hud, `carriage ${(x - NEAR_X).toFixed(2)} mm from home`, `playback ${play.speed}×`].join('\n');
+    lead.visible = !!winding;
     lead.geometry.setFromPoints([new THREE.Vector3(fx, SPOOL.y + 9, SPOOL.z), eyeW, end]);
   }
   if (renderer) {
@@ -289,6 +360,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+fillForm();
 const m = await api('/api/machine').catch(() => null);
 if (m?.ok) machine = m.body;
 rebuild(); requestAnimationFrame(frame); tick();

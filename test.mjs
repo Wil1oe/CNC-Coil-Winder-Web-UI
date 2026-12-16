@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildCoil, outline, perimeterMm, coilHeader, DEFAULT_DESIGN } from './web/coil.js';
+import { buildCoil, outline, perimeterMm, sequenceHeader, DEFAULT_DESIGN } from './web/coil.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), sim = path.resolve(process.env.SIM_DIR || path.join(here, '..', 'sim'));
 const { sCurveSteps, buildWindFrame, buildHome, buildHomeFrame, validateCoil, crc32 } = await import(path.join(sim, 'web/scurve.js'));
@@ -50,7 +50,7 @@ function run(design) {
   assert.ok(Math.abs(spindle - total) < 1e-6, `spindle ${spindle} turns, expected ${total}`);
   const expected = 54.5 + c.start_offset_steps / 800 + (c.layer_count % 2 ? travel : 0);
   assert.ok(Math.abs(m.carriageMm - expected) < 0.05, `carriage ended at ${m.carriageMm}, expected ${expected}`);
-  assert.ok(coilHeader(c).includes('coil_design'));
+  assert.ok(sequenceHeader([{ type: 'wind', index: 0, coil: c }]).includes('coil_1'));
   console.log(`coil ok: ${design.shape} AWG${c ? design.awg : ''} ${c.layer_count}x${c.turns_per_layer} turns, carriage ended at ${m.carriageMm.toFixed(3)} mm, ${b.stats.rpmFirst.toFixed(0)}->${b.stats.rpmLast.toFixed(0)} rpm`);
 }
 run({ shape: 'circle', radiusMm: 12, awg: 24, lengthMm: 10, layers: 3, velocityMmS: 300 });
@@ -60,5 +60,35 @@ run({ shape: 'polygon', sides: 3, insetMm: 8, filletMm: 1, awg: 32, lengthMm: 4,
 for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ shape: 'polygon', insetMm: 4, filletMm: 1 }, true], [{ shape: 'polygon', insetMm: 3.9, filletMm: 1 }, false]]) {
   const b = buildCoil({ ...DEFAULT_DESIGN, ...d }, machine, sCurveSteps);
   assert.equal(b.errors.some((e) => /radius must be/.test(e)), !ok, JSON.stringify(d) + ' ' + b.errors);
+}
+// three bobbins: coil, move, coil, move, coil in one firmware session
+{
+  const { buildSequence } = await import('./web/coil.js'), { buildMoveFrame, validateMove } = await import(path.join(sim, 'web/scurve.js'));
+  const bobbins = [{ ...DEFAULT_DESIGN, radiusMm: 8, awg: 24, lengthMm: 8, layers: 2, velocityMmS: 200 },
+    { ...DEFAULT_DESIGN, shape: 'polygon', sides: 4, insetMm: 7, filletMm: 1, awg: 26, lengthMm: 6, layers: 1, velocityMmS: 200, spindleDir: 0 },
+    { ...DEFAULT_DESIGN, radiusMm: 10, awg: 28, lengthMm: 5, layers: 3, velocityMmS: 200 }];
+  const q = buildSequence(bobbins, { offsetMm: 10, gapMm: 5 }, machine, sCurveSteps);
+  assert.deepEqual(q.errors, []); assert.deepEqual(q.steps.map((s) => s.type), ['wind', 'move', 'wind', 'move', 'wind']);
+  assert.ok(q.steps.filter((s) => s.type === 'wind').every((s, i) => (i === 0) === (s.coil.start_offset_steps > 0)));
+  for (const s of q.steps) assert.equal(s.coil ? validateCoil(s.coil, 2048) : validateMove(s.move, 2048), null);
+  const d = deriveFirmware(DEFAULT_CONFIG), home = buildHomeFrame(buildHome({ homeSps: 3000, backoffMm: 3, maxHomeMm: 450 }, d.defs));
+  fs.writeFileSync(path.join(tmp, 'in.bin'), Buffer.concat([home, ...q.steps.map((s) => Buffer.from(s.coil ? buildWindFrame(s.coil) : buildMoveFrame(s.move)))]));
+  execFileSync(exe, ['trace.txt', 'in.bin', 'reply.bin'], { cwd: tmp });
+  const reply = fs.readFileSync(path.join(tmp, 'reply.bin'));
+  let passes = 0;
+  for (let i = 0; i + 34 <= reply.length; i++) if (reply.toString('latin1', i, i + 4) === 'CWMR') { const f = reply.readUInt16LE(i + 8); assert.ok(!(f & (4 | 64)), 'NAK or FAULT'); if ((f & 48) === 48) passes++; }
+  assert.equal(passes, 5);
+  const m = new Machine(DEFAULT_CONFIG);
+  let net = 0, prev = m.spindleDeg;
+  for (const line of fs.readFileSync(path.join(tmp, 'trace.txt'), 'utf8').split('\n')) { if (!line) continue; const [t, pin, lvl] = line.split(' ').map(Number); m.gpioOut(t, pin, lvl); }
+  assert.deepEqual(m.failures, []);
+  const [a, b, c] = q.bobbins, turns = (x) => x.coil.turns_per_layer * x.coil.layer_count;
+  assert.ok(Math.abs(m.spindleDeg / 360 - (turns(a) - turns(b) + turns(c))) < 1e-6, 'net spindle turns');
+  assert.ok(Math.abs(m.carriageMm - (54.5 + c.startMm + c.stats.travelMm)) < 0.05, `carriage ended at ${m.carriageMm}`);
+  assert.ok(Math.abs(b.startMm - (a.startMm + a.stats.travelMm + 5)) < 1e-9);
+  assert.match(sequenceHeader(q.steps), /move_to_coil_2[\s\S]*coil_3/);
+  assert.match(buildSequence(bobbins, { offsetMm: 10, gapMm: 2 }, machine, sCurveSteps).errors.join(), /gap/);
+  assert.match(buildSequence(Array(8).fill({ ...DEFAULT_DESIGN, lengthMm: 30 }), {}, machine, sCurveSteps).errors.join(), /cannot reach/);
+  console.log(`sequence ok: 3 bobbins, carriage ended at ${m.carriageMm.toFixed(3)} mm`);
 }
 console.log('coil designer tests passed');

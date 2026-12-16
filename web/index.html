@@ -17,7 +17,7 @@
   #player{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;background:#1a2029ee;padding:8px;border-radius:8px}
   #player input[type=range]{flex:1;width:auto} #player select{width:70px}
   #hud{position:absolute;top:10px;left:10px;background:#1a2029dd;padding:8px 12px;border-radius:6px;white-space:pre-line}
-  #msg,.hint{color:#8d99a8} .err{color:#ff7b72} .warn{color:#e3b341} .ok{color:#56d364}
+  #msg,.hint{color:#8d99a8} button.sel{background:#2d5d8f} .err{color:#ff7b72} .warn{color:#e3b341} .ok{color:#56d364}
   pre{background:#0f141a;padding:8px;border-radius:6px;max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
   progress{width:100%} [hidden]{display:none!important}
   @media(max-width:1000px){body{grid-template-columns:1fr;height:auto}main{height:70vh}}
@@ -25,7 +25,19 @@
 </head>
 <body>
 <aside>
-  <h2>Bobbin</h2>
+  <h2>Bobbins on the shaft</h2>
+  <div id="tabs"></div>
+  <button id="add">+ new</button><button id="copy">copy</button><button id="del">remove</button>
+  <svg id="shaft" viewBox="0 0 145 40" height="90"></svg>
+  <label>Start offset from home (mm) <input id="offsetMm" type="number" step="1"></label>
+  <label>Gap between bobbins (mm) <input id="gapMm" type="number" step="1" min="3"></label>
+  <details><summary>Carriage move between bobbins</summary>
+    <label>Speed (mm/s) <input id="moveMmS" type="number"></label>
+    <label>Jerk (mm/s³) <input id="moveJerk" type="number"></label>
+    <label>Max acceleration (mm/s²) <input id="moveAccMax" type="number"></label>
+    <label>Start acceleration (mm/s²) <input id="moveAcc0" type="number"></label>
+  </details>
+  <h2 id="btitle">Bobbin</h2>
   <label>Shape <select id="shape"><option value="circle">circle</option><option value="polygon">polygon</option></select></label>
   <label class="circle">Radius (mm) <input id="radiusMm" type="number" step="0.5" min="4"></label>
   <label class="polygon">Sides <input id="sides" type="number" min="3" max="24"></label>
@@ -38,7 +50,6 @@
   <label>Insulated diameter (mm) <input id="insulatedMm" type="number" step="0.001" placeholder="from AWG"></label>
   <label>Coil length (mm) <input id="lengthMm" type="number" step="1"></label>
   <label>Layers <input id="layers" type="number" min="1"></label>
-  <label>Start offset from home (mm) <input id="offsetMm" type="number" step="1"></label>
   <label>Wire speed (mm/s) <input id="velocityMmS" type="number" step="10"></label>
   <label>Spindle direction <select id="spindleDir"><option value="1">+</option><option value="0">−</option></select></label>
   <details><summary>S-curve settings</summary>
@@ -62,12 +73,13 @@
   <div id="stats"></div>
   <div id="msg"></div>
   <h2>Simulation</h2>
-  <button id="run" class="go" disabled>▶ Wind it</button><button id="stop">■ End session</button>
+  <label>Run <select id="runMode" style="width:190px"><option value="all">all bobbins</option><option value="step">one at a time</option></select></label>
+  <button id="run" class="go" disabled>▶ Wind it</button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop">■ End session</button>
   <progress id="progress" max="1" value="0"></progress>
   <div id="phase" class="hint"></div>
   <div id="result"></div>
   <details><summary>Firmware console</summary><pre id="console"></pre></details>
-  <h2>Struct the firmware receives</h2>
+  <h2>Structs the firmware receives, in order</h2>
   <button id="dljson">JSON</button><button id="dlh">C header</button><button id="dlbin">UART frame</button>
   <pre id="struct"></pre>
 </aside>
