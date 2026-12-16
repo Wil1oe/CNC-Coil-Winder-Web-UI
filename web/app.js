@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createForceView } from './forceview.js';
 import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from '/sim/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { applySpindleEndShift } from '/sim/modelmods.js';
@@ -84,6 +85,12 @@ svg.addEventListener('pointermove', (e) => {
 });
 svg.addEventListener('pointerup', () => { drag = null; update(); });
 
+// ---------------------------------------------------------------- tabs
+const forceView = createForceView(() => design);
+for (const [id, on] of [['tabWind', false], ['tabForce', true]]) $(id).onclick = () => {
+  document.body.classList.toggle('force', on); $('tabForce').classList.toggle('sel', on); $('tabWind').classList.toggle('sel', !on); forceView.show(on);
+};
+
 // ---------------------------------------------------------------- struct + stats
 let updateTimer = 0;
 function update() { clearTimeout(updateTimer); drawSection(); updateTimer = setTimeout(rebuild, 60); }
@@ -103,6 +110,7 @@ function rebuild() {
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
   $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
     Object.entries(st.coil || st.move).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n')).join('\n\n');
+  forceView.update();
   buttons();
 }
 const busy = () => status && (status.state === 'building' || status.state === 'running');

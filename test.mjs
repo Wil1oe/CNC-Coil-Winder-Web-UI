@@ -91,4 +91,30 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ s
   assert.match(buildSequence(Array(8).fill({ ...DEFAULT_DESIGN, lengthMm: 30 }), {}, machine, sCurveSteps).errors.join(), /cannot reach/);
   console.log(`sequence ok: 3 bobbins, carriage ended at ${m.carriageMm.toFixed(3)} mm`);
 }
+// force estimate against textbook results
+{
+  const F = await import('./web/force.js');
+  const [K, E] = F.ellip(0.5); assert.ok(Math.abs(K - 1.8540746773) < 1e-8 && Math.abs(E - 1.3506438810) < 1e-8, 'elliptic integrals');
+  // a long solenoid: B at the centre = mu0 N I / sqrt(L^2 + 4 a^2)
+  const sol = F.sheet(0.01, -0.02, 0.02, 500, 200), exact = F.MU0 * 500 / Math.hypot(0.04, 0.02);
+  assert.ok(Math.abs(F.field(sol, 0, 0)[1] / exact - 1) < 0.002, 'solenoid centre field');
+  // field components agree with the flux function: Bz = (1/r) dpsi/dr
+  const r = 0.004, z = 0.013, h = 1e-6, dpsi = (F.field(sol, r + h, z)[2] - F.field(sol, r - h, z)[2]) / (2 * h);
+  assert.ok(Math.abs(dpsi / r / F.field(sol, r, z)[1] - 1) < 1e-4, 'psi vs Bz');
+  const d = { ...DEFAULT_DESIGN, radiusMm: 8, awg: 28, lengthMm: 10, layers: 4 };
+  const P = { ...F.DEFAULT_FORCE, target: 'magnet', pieceRadiusMm: 1, pieceLengthMm: 2 };
+  // far away a small magnet and the coil are two dipoles: F = 3 mu0 m1 m2 / (2 pi x^4)
+  const s = F.solve(d, P, 150, true), el = s.el, m1 = el.I * el.tpl * Array.from({ length: el.layers }, (_, l) => Math.PI * ((el.surface + el.wire * (l + 0.5)) / 1000) ** 2).reduce((a, b) => a + b);
+  const x = (el.faceZ + 150 + 1) / 1000, m2 = P.br / F.MU0 * Math.PI * 1e-6 * 0.002, dip = 3 * F.MU0 * m1 * m2 / (2 * Math.PI * x ** 4);
+  assert.ok(Math.abs(Math.abs(s.force) / dip - 1) < 0.02, `dipole limit ${s.force} vs ${dip}`);
+  assert.ok(s.force < 0 && F.solve(d, { ...P, polarity: -1 }, 150).force > 0, 'attract / repel');
+  const Q = { ...F.DEFAULT_FORCE };
+  const mid = -(2 * el.faceZ + Q.pieceLengthMm) / 2;
+  assert.ok(Math.abs(F.solve(d, Q, mid, true).force) < 1e-6, 'a centred plunger feels no force');
+  assert.ok(F.solve(d, Q, 2).force < 0, 'a plunger outside is pulled in');
+  const air = F.solve(d, { ...Q, target: 'plate' }, 1).force, iron = F.solve(d, { ...Q, target: 'plate', core: 'iron' }, 1).force;
+  assert.ok(air < 0 && iron < air, 'plate is attracted, more with an iron core');
+  assert.ok(Math.abs(el.R - F.RHO_CU * el.lengthM / (Math.PI * (el.bare / 2000) ** 2)) < 1e-9 && el.I <= Q.ampLimit);
+  console.log(`force ok: plunger ${F.solve(d, Q, 0).force.toExponential(2)} N, plate air/iron ${air.toExponential(2)}/${iron.toExponential(2)} N`);
+}
 console.log('coil designer tests passed');

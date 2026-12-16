@@ -22,6 +22,12 @@ Add or copy bobbins; each has its own shape, wire and layers. They sit along the
 The designer sends coil 1, a carriage move (s-curve, spindle stopped), coil 2, and so on. **Run** does them all, or one at a
 time with a **Next bobbin** button. The page sends each step, so keep it open while it runs.
 
+## Force tab
+A rough estimate for the selected bobbin: force on an iron plunger, iron plate or permanent magnet (or just the field), with a
+cut-away showing field lines and a force-versus-distance graph. Inputs: supply voltage and current limit, air or iron core, piece
+size, iron permeability and saturation. Every turn is a circular loop (polygons use the radius with the same perimeter). Air-core
+and magnet results are the most reliable; with iron, expect errors of tens of percent.
+
 ## What the firmware gets
 One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART frame). The wire speed is held constant by
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.
