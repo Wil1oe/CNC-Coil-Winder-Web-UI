@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coil designer</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;display:grid;grid-template-columns:380px 1fr 340px;height:100vh;background:#14171c;color:#d5dbe3;font:13px system-ui,sans-serif}
+  aside{overflow:auto;padding:12px;background:#1a2029;border-right:1px solid #2c343f}
+  aside.r{border-right:0;border-left:1px solid #2c343f}
+  h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8d99a8;margin:14px 0 6px}
+  label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
+  input,select{width:110px;background:#fff;border:1px solid #444;border-radius:4px;padding:2px 4px}
+  button{background:#27303c;color:#d5dbe3;border:1px solid #3a4554;border-radius:5px;padding:6px 10px;cursor:pointer;margin:2px}
+  button.go{background:#2f7d4f} button:disabled{opacity:.45;cursor:default}
+  svg{width:100%;background:#0f141a;border-radius:6px;touch-action:none}
+  main{position:relative;min-width:0} #view{position:absolute;inset:0} canvas{display:block}
+  #player{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;background:#1a2029ee;padding:8px;border-radius:8px}
+  #player input[type=range]{flex:1;width:auto} #player select{width:70px}
+  #hud{position:absolute;top:10px;left:10px;background:#1a2029dd;padding:8px 12px;border-radius:6px;white-space:pre-line}
+  #msg,.hint{color:#8d99a8} .err{color:#ff7b72} .warn{color:#e3b341} .ok{color:#56d364}
+  pre{background:#0f141a;padding:8px;border-radius:6px;max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
+  progress{width:100%} [hidden]{display:none!important}
+  @media(max-width:1000px){body{grid-template-columns:1fr;height:auto}main{height:70vh}}
+</style>
+</head>
+<body>
+<aside>
+  <h2>Bobbin</h2>
+  <label>Shape <select id="shape"><option value="circle">circle</option><option value="polygon">polygon</option></select></label>
+  <label class="circle">Radius (mm) <input id="radiusMm" type="number" step="0.5" min="4"></label>
+  <label class="polygon">Sides <input id="sides" type="number" min="3" max="24"></label>
+  <label class="polygon">Inset radius (mm) <input id="insetMm" type="number" step="0.5" min="4"></label>
+  <label class="polygon">Corner fillet (mm) <input id="filletMm" type="number" step="0.5" min="0"></label>
+  <svg id="section" viewBox="-30 -30 60 60" height="260"></svg>
+  <div class="hint">Cross-section. Drag the blue dot to size the bobbin, the orange dot to set the fillet.</div>
+  <h2>Winding</h2>
+  <label>Wire (AWG) <input id="awg" type="number" min="10" max="44"></label>
+  <label>Insulated diameter (mm) <input id="insulatedMm" type="number" step="0.001" placeholder="from AWG"></label>
+  <label>Coil length (mm) <input id="lengthMm" type="number" step="1"></label>
+  <label>Layers <input id="layers" type="number" min="1"></label>
+  <label>Start offset from home (mm) <input id="offsetMm" type="number" step="1"></label>
+  <label>Wire speed (mm/s) <input id="velocityMmS" type="number" step="10"></label>
+  <label>Spindle direction <select id="spindleDir"><option value="1">+</option><option value="0">−</option></select></label>
+  <details><summary>S-curve settings</summary>
+    <label>Jerk (mm/s³) <input id="jerk" type="number"></label>
+    <label>Max acceleration (mm/s²) <input id="accMax" type="number"></label>
+    <label>Start acceleration (mm/s²) <input id="acc0" type="number"></label>
+    <label>Approach speed (steps/s) <input id="offsetSps" type="number"></label>
+  </details>
+</aside>
+<main>
+  <div id="view"></div>
+  <div id="hud">Loading model…</div>
+  <div id="player">
+    <button id="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="time">no run yet</span>
+    <select id="speed"><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="4">4×</option><option value="16">16×</option><option value="64">64×</option></select>
+    <button id="live">latest</button>
+  </div>
+</main>
+<aside class="r">
+  <h2>Coil</h2>
+  <div id="stats"></div>
+  <div id="msg"></div>
+  <h2>Simulation</h2>
+  <button id="run" class="go" disabled>▶ Wind it</button><button id="stop">■ End session</button>
+  <progress id="progress" max="1" value="0"></progress>
+  <div id="phase" class="hint"></div>
+  <div id="result"></div>
+  <details><summary>Firmware console</summary><pre id="console"></pre></details>
+  <h2>Struct the firmware receives</h2>
+  <button id="dljson">JSON</button><button id="dlh">C header</button><button id="dlbin">UART frame</button>
+  <pre id="struct"></pre>
+</aside>
+<script type="importmap">{"imports":{"three":"/sim/vendor/three/build/three.module.js"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
