@@ -1,0 +1,12 @@
+# local toolchain, downloads and QEMU build (large; see README "Setup")
+/tools/*
+!/tools/patches/
+# build output and run data
+build_idf/
+build_host/
+build_idf.log
+sim/runs/
+sdkconfig
+sdkconfig.old
+node_modules/
+*.log

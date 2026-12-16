@@ -1,0 +1,5 @@
+idf_component_register(SRCS "main.c" INCLUDE_DIRS "." PRIV_REQUIRES driver hal esp_rom)
+# build-time settings: idf.py -DCOIL_DEFS="TURNS=60;PIN_C_STEP=4" build   (semicolon separated NAME=VALUE list)
+if(DEFINED COIL_DEFS)
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE ${COIL_DEFS})
+endif()

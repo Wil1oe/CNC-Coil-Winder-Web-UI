@@ -1,0 +1,5 @@
+{
+  "name": "template",
+  "description": "Starting point for your own firmware: speaks the UART protocol, motion is TODO",
+  "dir": "."
+}

@@ -1,0 +1,5 @@
+{
+  "name": "reference",
+  "description": "Reference firmware: dedicated GPIO + GPTimer ISR, HOME and RUN commands",
+  "dir": "../../firmware"
+}
