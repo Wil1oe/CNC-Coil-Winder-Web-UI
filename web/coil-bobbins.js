@@ -17,22 +17,34 @@ const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 
 const JOB = ['offsetMm', 'spacerMm', 'rodMm', 'rodLengthMm', 'reachMm', 'railStartMm', 'railLengthMm', 'maxRadiusMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0'];
 
 const CSS = `
-  :host{display:block}
+  :host{display:block;container-type:inline-size}
+  .layout{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);grid-template-areas:'shaft' 'coil' 'bob' 'wind' 'mach'}
+  section[part=shaft]{grid-area:shaft} section[part=coil]{grid-area:coil} section[part=bobbin]{grid-area:bob} section[part=winding]{grid-area:wind} section[part=machine]{grid-area:mach}
+  .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:8px} #shaft{height:90px} #section{height:260px}
+  @container (min-width:740px){
+    .layout{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);grid-template-areas:'shaft shaft shaft' 'wind bob coil' 'mach bob coil';grid-template-rows:auto auto 1fr;align-items:start}
+    section[part=bobbin],section[part=coil]{align-self:stretch}
+    #shaft{height:120px} #section{height:380px}
+  }
   .shaft-rod{fill:${v('metal')}} .reach{stroke:${v('err')};stroke-dasharray:2 2;stroke-width:.7}
   .wound{fill:${v('copper')};stroke:${v('core')};stroke-width:.7;cursor:pointer} .wound.sel{stroke:${v('accent')};stroke-width:1.5}
   .end{fill:${v('core')}} .num{fill:${v('on-copper')};font-size:7px;text-anchor:middle;pointer-events:none}
   .coil{fill:${v('copper')};opacity:.75} .barrel{fill:${v('core')};stroke:${v('metal')}} .hole{fill:${v('inset')}}
   .size{stroke:${v('accent')};fill:${v('accent')}} .fillet{fill:${v('highlight')}} [data-h]{cursor:grab}
-  #msg{color:${v('muted')}} .exports button{width:calc(50% - 6px)}
+  #msg{color:${v('muted')}} #stats{line-height:1.75}
+  .exports button{width:100%;margin:4px 0;padding:10px;background:${v('accent')};color:${v('go-text')};border:0;font-weight:700}
 `;
 
 const HTML = `
+  <div class="layout">
   <section part="shaft" id="s-shaft">
   <h2>Bobbins on the shaft</h2>
+  <div class="toolbar">
   <div id="tabs" part="bobbin-list"></div>
+  <div><button id="add">+ new</button><button id="copy">copy</button><button id="del">remove</button></div>
   <div id="count" class="hint"></div>
-  <button id="add">+ new</button><button id="copy">copy</button><button id="del">remove</button>
-  <svg id="shaft" viewBox="0 0 145 40" height="90"></svg>
+  </div>
+  <svg id="shaft" viewBox="0 0 145 40"></svg>
   </section>
   <section part="coil" id="s-coil">
   <h2>Coil</h2>
@@ -48,8 +60,8 @@ const HTML = `
   <label class="polygon">Sides <input id="sides" type="number" min="3" max="24"></label>
   <label class="polygon">Inset radius (mm) <input id="insetMm" type="number" step="0.5" min="3"></label>
   <label class="polygon">Corner fillet (mm) <input id="filletMm" type="number" step="0.5" min="0"></label>
-  <svg id="section" viewBox="-30 -30 60 60" height="260"></svg>
-  <div class="hint">Cross-section. Drag the blue dot to size the bobbin, the orange dot to set the fillet.</div>
+  <svg id="section" viewBox="-30 -30 60 60"></svg>
+  <div class="hint">Cross-section. Drag the dot on the line to size the bobbin, the gold dot to set the fillet.</div>
   </section>
   <section part="winding" id="s-winding">
   <h2>Winding</h2>
@@ -83,6 +95,7 @@ const HTML = `
     <label>Start acceleration (mm/s²) <input id="moveAcc0" type="number"></label>
   </details>
   </section>
+  </div>
 `;
 
 const NS = 'http://www.w3.org/2000/svg';

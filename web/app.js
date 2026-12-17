@@ -21,10 +21,12 @@ $('runMode').value = localStorage.coilRunMode || 'all';
 $('runMode').onchange = () => { localStorage.coilRunMode = $('runMode').value; };
 
 // ---------------------------------------------------------------- structs
+let fitted3d = '';                                              // the view is re-framed when the machine's measurements change
+const machineKey = () => [settings.rodLengthMm, settings.railStartMm, settings.railLengthMm, settings.reachMm].join();
 function changed(e) {
   ({ settings, sequence: seq } = e);
   forceUi.design = e.design;
-  if (!seq.errors.some((m) => /rod|reach|rail/.test(m))) fitMachine();
+  if (!seq.errors.some((m) => /rod|reach|rail/.test(m))) { fitMachine(); if (fitted3d !== machineKey()) { fitted3d = machineKey(); framed = false; } }
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
   $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
     Object.entries(st.coil || st.move).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n')).join('\n\n');
@@ -47,9 +49,27 @@ const viewEl = $('view');
 let renderer = null;
 try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(devicePixelRatio); viewEl.appendChild(renderer.domElement); }
 catch (e) { $('hud').textContent = 'WebGL unavailable: no 3D view. ' + e.message; }
-const scene = new THREE.Scene(); scene.background = new THREE.Color(themeValue(document.body, 'bg'));
-const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000); camera.position.set(315, 140, 95);
-const controls = new OrbitControls(camera, renderer?.domElement || viewEl); controls.target.set(188, 12, -48); controls.update();
+const scene = new THREE.Scene(); scene.background = new THREE.Color(themeValue(document.body, 'inset'));
+// seen from straight above (spindle across the screen, wire feed below it); no rotating
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000); camera.up.set(0, 0, -1);
+const controls = new OrbitControls(camera, renderer?.domElement || viewEl); controls.enableRotate = false;
+controls.mouseButtons.LEFT = THREE.MOUSE.PAN; controls.touches.ONE = THREE.TOUCH.PAN;
+let ends = [], framed = false;                                   // ends: the parts at both ends of the spindle
+/** Fits the spindle, the bobbins and the wire feed into the window, above the player. */
+function frameView(w, h) {
+  const box = new THREE.Box3(new THREE.Vector3(90, 0, -100), new THREE.Vector3(330, 0, 62));
+  if (ends.length) { const b = new THREE.Box3(); for (const o of ends) b.expandByObject(o); box.min.x = b.min.x; box.max.x = b.max.x; }
+  const PLAYER = 52, unit = 1.04 * Math.max((box.max.x - box.min.x) / w, (box.max.z - box.min.z) / Math.max(1, h - PLAYER));   // mm per pixel
+  camera.left = -w * unit / 2; camera.right = w * unit / 2; camera.top = h * unit / 2; camera.bottom = -h * unit / 2; camera.zoom = 1;
+  const x = (box.min.x + box.max.x) / 2, z = (box.min.z + box.max.z) / 2 + PLAYER * unit / 2;
+  camera.position.set(x, 800, z); controls.target.set(x, 0, z); camera.updateProjectionMatrix(); controls.update();
+  framed = true;
+}
+const maximise = (on) => { viewEl.parentElement.classList.toggle('max', on); $('backdrop').hidden = !on; $('max').textContent = on ? '✕' : '⤢'; $('max').title = on ? 'Close' : 'Enlarge the 3D view'; };
+$('max').onclick = () => maximise(!viewEl.parentElement.classList.contains('max'));
+$('backdrop').onclick = () => maximise(false);
+addEventListener('keydown', (e) => { if (e.key === 'Escape') maximise(false); });
+$('tabForce').addEventListener('click', () => maximise(false));
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(200, 400, 300); scene.add(dl);
 scene.add(new THREE.GridHelper(800, 40, themeValue(document.body, 'line'), themeValue(document.body, 'line')).translateY(-35).translateX(200));
@@ -66,7 +86,7 @@ const std = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness:
 // PLACEHOLDER wire feed: see-through, outlined and labelled, so it is not mistaken for a designed part
 const feed = new THREE.Group(); scene.add(feed);
 const EYE = new THREE.Vector3(0, 48, -38), SPOOL = new THREE.Vector3(0, 30, 40);
-const ghost = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: .12, depthWrite: false }), outlineMat = new THREE.LineDashedMaterial({ color: 0xffd23f, dashSize: 3, gapSize: 2 });
+const ghost = new THREE.MeshBasicMaterial({ color: 0xd79a12, transparent: true, opacity: .22, depthWrite: false }), outlineMat = new THREE.LineDashedMaterial({ color: 0x9a6b00, dashSize: 3, gapSize: 2 });
 const stand = (geometry, position) => {
   const m = new THREE.Mesh(geometry, ghost), edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), outlineMat);
   edges.computeLineDistances(); m.add(edges); m.position.copy(position); feed.add(m); return m;
@@ -81,8 +101,8 @@ const pen = tag.getContext('2d');
 pen.fillStyle = '#ffd23f'; pen.fillRect(0, 0, 512, 128); pen.fillStyle = '#14171c'; pen.textAlign = 'center';
 pen.font = 'bold 52px system-ui, sans-serif'; pen.fillText('PLACEHOLDER', 256, 58); pen.font = '34px system-ui, sans-serif'; pen.fillText('wire feed not designed yet', 256, 104);
 const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(tag), depthTest: false }));
-label.scale.set(28, 7, 1); label.position.set(0, 64, -10); feed.add(label);
-const wireMat = new THREE.LineBasicMaterial({ color: 0xffb35c });
+label.scale.set(28, 7, 1); label.position.set(0, 64, 56); feed.add(label);
+const wireMat = new THREE.LineBasicMaterial({ color: themeValue(document.body, 'copper') });
 const lead = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), wireMat); lead.frustumCulled = false; scene.add(lead);
 
 let shown = [];                                                  // bobbins fitted to the model, each with its spacer
@@ -166,6 +186,10 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
   const cb = new THREE.Box3().setFromObject(carriage);
   feedX = (cb.min.x + cb.max.x) / 2 - carriage.position.x + NEAR_X;      // feed position when the carriage is at home
   rodMesh = get('8mm-Steel-Rod_24');
+  // the view is about the winding: only the spindle, its bearings and the carriage with the wire feed are shown
+  gltf.scene.traverse((o) => { if (o.isMesh) o.visible = false; });
+  for (const part of [...spindle, ...SPINDLE_END_PARTS.map(get), carriage]) part?.traverse((o) => { o.visible = true; });
+  ends = [get('Rigid-Shaft-Coupler_19'), get('Shaft-Collar_27')].filter(Boolean); framed = false;
   // the model has a 192.5 mm clear rod and 132.8 mm of reach: move its far end and far switch to the numbers typed in
   const far = SPINDLE_END_PARTS.map(get).filter(Boolean), sw = FAR_SWITCH.map(get).filter(Boolean);
   const near = NEAR_SWITCH.map(get).filter(Boolean), rail = get('MGN9-Guide-Rail-INACCURATE-HOLES_2'), feedAtModel = feedX;
@@ -182,7 +206,7 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
     rodMesh.scale.x = rodScale * (whole + dl) / whole; rodMesh.position.x = base.get(rodMesh) + dl / 2;
     rodMesh.scale.y = rodMesh.scale.z = (settings.rodMm || 8) / 8;
   };
-  $('hud').textContent = 'Model ready'; if (seq) fitMachine();
+  $('hud').textContent = 'Model ready'; if (seq) fitMachine(); framed = false;
 }, undefined, (e) => { $('hud').textContent = 'Model failed to load: ' + e.message; });
 
 // ---------------------------------------------------------------- simulation: send, follow the timeline, replay
@@ -332,7 +356,7 @@ function frame(now) {
   }
   if (renderer) {
     const w = viewEl.clientWidth, h = viewEl.clientHeight, size = renderer.getSize(new THREE.Vector2());
-    if (size.x !== w || size.y !== h) { renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+    if (w && h && (size.x !== w || size.y !== h || !framed)) { renderer.setSize(w, h); frameView(w, h); }
     renderer.render(scene, camera);
   }
   requestAnimationFrame(frame);

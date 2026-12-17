@@ -4,33 +4,48 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Coil designer</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;display:grid;grid-template-columns:380px 1fr 340px;grid-template-rows:100vh;height:100vh;background:var(--coil-bg,#14171c);color:var(--coil-text,#d5dbe3);font:var(--coil-font,13px system-ui,sans-serif)}
-  aside{overflow:auto;padding:12px;background:var(--coil-panel,#1a2029);border-right:1px solid var(--coil-line,#2c343f)}
-  aside.r{border-right:0;border-left:1px solid var(--coil-line,#2c343f)}
-  h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--coil-muted,#8d99a8);margin:14px 0 6px}
+  *{box-sizing:border-box} [hidden]{display:none!important}
+  body{margin:0;display:grid;grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:56px 400px minmax(0,1fr);grid-template-areas:'bar bar' 'bob view' 'bob side';height:100vh;
+    background:var(--coil-bg);color:var(--coil-text);font:var(--coil-font)}
+  #bar{grid-area:bar;display:flex;align-items:stretch;gap:6px;padding:0 24px;background:var(--coil-panel);border-bottom:1px solid var(--coil-line)}
+  #bar b{align-self:center;font-size:17px;margin-right:36px;color:var(--coil-accent)}
+  #bar button{width:120px;margin:0;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0} #bar button.sel{border-bottom-color:var(--coil-accent);font-weight:600}
+  coil-bobbins{grid-area:bob;overflow:auto;padding:16px 20px;min-width:0}
+  main{grid-area:view;position:relative;min-width:0;margin:16px 16px 0 0;border:1px solid var(--coil-line);border-radius:6px;overflow:hidden;background:var(--coil-inset)}
+  aside.r{grid-area:side;overflow:auto;padding:4px 16px 16px 0}
+  h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--coil-muted);margin:14px 0 6px}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
-  select{font:inherit;width:110px;background:var(--coil-input-bg,#fff);color:var(--coil-input-text,#111);border:1px solid var(--coil-btn-line,#3a4554);border-radius:var(--coil-radius,5px);padding:2px 4px}
-  button{font:inherit;background:var(--coil-btn,#27303c);color:var(--coil-text,#d5dbe3);border:1px solid var(--coil-btn-line,#3a4554);border-radius:var(--coil-radius,5px);padding:6px 10px;cursor:pointer;margin:2px}
-  button.go{background:var(--coil-go,#2f7d4f);color:var(--coil-go-text,#fff)} button.sel{background:var(--coil-sel,#2d5d8f);color:var(--coil-go-text,#fff)} button:disabled{opacity:.45;cursor:default}
-  main{position:relative;min-width:0} #view{position:absolute;inset:0} canvas{display:block}
-  #player{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;background:var(--coil-panel,#1a2029);padding:8px;border-radius:var(--coil-radius,5px)}
-  #player input[type=range]{flex:1} #player select{width:70px}
-  #hud{position:absolute;top:10px;left:10px;background:var(--coil-panel,#1a2029);padding:8px 12px;border-radius:var(--coil-radius,5px);white-space:pre-line}
-  .hint{color:var(--coil-muted,#8d99a8)} #pages button{width:48%}
-  coil-force{grid-column:2 / -1;min-width:0} body.force main,body.force aside.r{display:none}
-  .err{color:var(--coil-err,#ff7b72)} .warn{color:var(--coil-warn,#e3b341)} .ok{color:var(--coil-ok,#56d364)}
-  pre{background:var(--coil-inset,#0f141a);padding:8px;border-radius:var(--coil-radius,5px);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
-  progress{width:100%} [hidden]{display:none!important}
-  @media(max-width:1000px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:none;height:auto}main{height:70vh}coil-force{grid-column:1}}
+  select{font:inherit;width:110px;background:var(--coil-input-bg);color:var(--coil-input-text);border:1px solid var(--coil-btn-line);border-radius:var(--coil-radius);padding:2px 4px}
+  button{font:inherit;background:var(--coil-btn);color:var(--coil-text);border:1px solid var(--coil-btn-line);border-radius:var(--coil-radius);padding:6px 10px;cursor:pointer;margin:2px}
+  button.go{background:var(--coil-go);color:var(--coil-go-text)} button:disabled{opacity:.45;cursor:default}
+  #view{position:absolute;inset:0} canvas{display:block}
+  #player{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:6px;align-items:center;background:var(--coil-panel);border:1px solid var(--coil-line);padding:5px;border-radius:var(--coil-radius)}
+  #player input[type=range]{flex:1;min-width:0} #player select{width:64px}
+  #hud{position:absolute;top:8px;left:8px;right:48px;width:fit-content;background:var(--coil-panel);border:1px solid var(--coil-line);padding:4px 10px;border-radius:var(--coil-radius);white-space:pre-line;font-size:12px;pointer-events:none}
+  #max{position:absolute;top:8px;right:8px;margin:0;width:32px;height:32px;padding:0;font-size:17px;z-index:1}
+  main:not(.max) #time,main:not(.max) #live{display:none}
+  #backdrop{position:fixed;inset:0;z-index:10;background:color-mix(in srgb, var(--coil-text) 22%, transparent);backdrop-filter:blur(8px)}
+  main.max{position:fixed;inset:10vh 10vw;margin:0;z-index:11;box-shadow:0 24px 80px #0006}
+  .hint{color:var(--coil-muted)}
+  coil-force{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
+  body.force{grid-template-columns:340px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob force'}
+  body.force main,body.force aside.r{display:none}
+  body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine){display:none}
+  .err{color:var(--coil-err)} .warn{color:var(--coil-warn)} .ok{color:var(--coil-ok)}
+  pre{background:var(--coil-panel);border:1px solid var(--coil-line);padding:8px;border-radius:var(--coil-radius);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
+  progress{width:100%}
+  @media(max-width:1100px){body,body.force{grid-template-columns:minmax(0,1fr);height:auto}
+    body{grid-template-rows:56px auto 420px auto;grid-template-areas:'bar' 'bob' 'view' 'side'} body.force{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'force'}
+    main,aside.r{margin:0 16px 16px;padding:0}}
 </style>
 </head>
 <body>
-<aside>
-  <div id="pages"><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button></div>
-  <coil-bobbins></coil-bobbins>
-</aside>
+<header id="bar"><b>◎ Coil designer</b><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button></header>
+<coil-bobbins></coil-bobbins>
+<div id="backdrop" hidden></div>
 <main>
   <div id="view"></div>
+  <button id="max" title="Enlarge the 3D view">⤢</button>
   <div id="hud">Loading model…</div>
   <div id="player">
     <button id="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="time">no run yet</span>

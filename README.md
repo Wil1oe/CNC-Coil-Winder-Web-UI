@@ -69,7 +69,8 @@ exports `/vendor/replicad/` and `/vendor/opencascade/` (see `server.mjs`).
 Their sections are exposed as CSS parts (`coil-bobbins::part(shaft | coil | bobbin | winding | machine)`,
 `coil-force::part(drawings | panel | piece | drive | iron | result)`), so a host page can arrange them.
 
-Colours, corner radius and font are CSS variables (`--coil-panel`, `--coil-accent`, ...; the list is in `web/theme.js`). Set them on
+Colours, corner radius and font are CSS variables (`--coil-panel`, `--coil-accent`, ...; the list is in `web/theme.js`, warm paper
+by default). Set them on
 any ancestor to restyle the components.
 
 ## Force tab
@@ -83,6 +84,7 @@ One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART 
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.
 
 ## 3D view
-The simulator's winder model, plus the printed bobbins and spacers (added when the simulation starts) and a see-through placeholder for the wire feed on the carriage.
-The playback follows the pin signals the firmware produced. The simulation is slower than real time: homing alone takes
-several minutes.
+The simulator's winder seen from straight above: the spindle, the printed bobbins and spacers (added when the simulation starts)
+and a see-through placeholder for the wire feed on its carriage. The rest of the machine is hidden. Drag to pan and scroll to
+zoom; **⤢** enlarges the view over the page. The playback follows the pin signals the firmware produced. The simulation is
+slower than real time: homing alone takes several minutes.

@@ -14,12 +14,13 @@ const NUM = ['volts', 'ampLimit', 'ambientC', 'coreRadiusMm', 'coreLengthMm', 'm
 const fmt = (n) => { const a = Math.abs(n); if (a === 0) return '0 '; for (const [m, s] of [[1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n']]) if (a >= m || m === 1e-9) return `${(n / m).toPrecision(3)} ${s}`; };
 
 const CSS = `
-  :host{display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr);height:100%;min-height:520px}
-  .drawings{display:flex;flex-direction:column;gap:6px;padding:8px;min-height:0;min-width:0}
-  #section2d{flex:3;min-height:0;width:100%;touch-action:none;cursor:ew-resize;border-radius:${v('radius')}}
-  #graph{flex:2;min-height:0;width:100%;touch-action:none;border-radius:${v('radius')}} canvas{display:block}
-  .panel{overflow:auto;padding:12px;background:${v('panel')};border-left:1px solid ${v('line')}}
-  @media(max-width:1000px){:host{grid-template-columns:minmax(0,1fr);grid-template-rows:520px auto;height:auto}}
+  :host{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100%;min-height:640px;gap:12px}
+  .drawings{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
+  #section2d,#graph{min-height:0;width:100%;touch-action:none;border:1px solid ${v('line')};border-radius:6px} #section2d{flex:3;cursor:ew-resize} #graph{flex:2} canvas{display:block}
+  .panel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:12px;align-items:stretch;overflow:auto;max-height:400px}
+  #fresult h2:not(:first-child){margin-top:12px;border-radius:0;border-top:1px solid ${v('line')}}
+  #fresult{background:${v('panel')};border:1px solid ${v('line')};border-radius:6px;padding:0 14px 12px}
+  @media(max-width:1000px){:host{grid-template-rows:520px auto;height:auto}.panel{grid-template-columns:minmax(0,1fr);max-height:none}}
 `;
 
 const HTML = `
