@@ -5,14 +5,19 @@
 <title>Coil designer</title>
 <style>
   *{box-sizing:border-box} [hidden]{display:none!important}
-  body{margin:0;display:grid;grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:56px 400px minmax(0,1fr);grid-template-areas:'bar bar' 'bob view' 'bob side';height:100vh;
+  body{margin:0;display:grid;grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob test';height:100vh;
     background:var(--coil-bg);color:var(--coil-text);font:var(--coil-font)}
   #bar{grid-area:bar;display:flex;align-items:stretch;gap:6px;padding:0 24px;background:var(--coil-panel);border-bottom:1px solid var(--coil-line)}
   #bar b{align-self:center;font-size:17px;margin-right:36px;color:var(--coil-accent)}
   #bar button{width:120px;margin:0;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0} #bar button.sel{border-bottom-color:var(--coil-accent);font-weight:600}
   coil-bobbins{grid-area:bob;overflow:auto;padding:16px 20px;min-width:0}
-  main{grid-area:view;position:relative;min-width:0;margin:16px 16px 0 0;border:1px solid var(--coil-line);border-radius:6px;overflow:hidden;background:var(--coil-inset)}
-  aside.r{grid-area:side;overflow:auto;padding:4px 16px 16px 0}
+  /* everything on the right is for testing the firmware, not for designing: framed and labelled as such */
+  #test{grid-area:test;display:flex;flex-direction:column;min-height:0;margin:16px 16px 16px 0;border:2px dashed var(--coil-muted);border-radius:8px;overflow:hidden;
+    background:repeating-linear-gradient(135deg,transparent 0 9px,color-mix(in srgb,var(--coil-muted) 7%,transparent) 9px 18px),color-mix(in srgb,var(--coil-muted) 14%,var(--coil-bg))}
+  #test>header{padding:9px 14px;background:var(--coil-text);color:var(--coil-panel)}
+  #test>header b{display:block;letter-spacing:.16em;text-transform:uppercase;font-size:13px} #test>header span{font-size:12px;opacity:.8}
+  main{flex:none;height:360px;position:relative;min-width:0;margin:10px 10px 0;border:1px solid var(--coil-line);border-radius:6px;overflow:hidden;background:var(--coil-inset)}
+  aside.r{flex:1;min-height:0;overflow:auto;padding:4px 10px 10px}
   h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--coil-muted);margin:14px 0 6px}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
   select{font:inherit;width:110px;background:var(--coil-input-bg);color:var(--coil-input-text);border:1px solid var(--coil-btn-line);border-radius:var(--coil-radius);padding:2px 4px}
@@ -25,24 +30,26 @@
   #max{position:absolute;top:8px;right:8px;margin:0;width:32px;height:32px;padding:0;font-size:17px;z-index:1}
   main:not(.max) #time,main:not(.max) #live{display:none}
   #backdrop{position:fixed;inset:0;z-index:10;background:color-mix(in srgb, var(--coil-text) 22%, transparent);backdrop-filter:blur(8px)}
-  main.max{position:fixed;inset:10vh 10vw;margin:0;z-index:11;box-shadow:0 24px 80px #0006}
+  main.max{position:fixed;inset:10vh 10vw;height:auto;margin:0;z-index:11;box-shadow:0 24px 80px #0006}
   .hint{color:var(--coil-muted)}
   coil-force{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
   body.force{grid-template-columns:340px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob force'}
-  body.force main,body.force aside.r{display:none}
+  body.force #test{display:none}
   body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine){display:none}
   .err{color:var(--coil-err)} .warn{color:var(--coil-warn)} .ok{color:var(--coil-ok)}
   pre{background:var(--coil-panel);border:1px solid var(--coil-line);padding:8px;border-radius:var(--coil-radius);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
   progress{width:100%}
   @media(max-width:1100px){body,body.force{grid-template-columns:minmax(0,1fr);height:auto}
-    body{grid-template-rows:56px auto 420px auto;grid-template-areas:'bar' 'bob' 'view' 'side'} body.force{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'force'}
-    main,aside.r{margin:0 16px 16px;padding:0}}
+    body{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'test'} body.force{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'force'}
+    #test{margin:0 16px 16px}}
 </style>
 </head>
 <body>
 <header id="bar"><b>◎ Coil designer</b><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button></header>
 <coil-bobbins></coil-bobbins>
 <div id="backdrop" hidden></div>
+<div id="test">
+<header><b>Firmware testing</b><span>Runs the firmware in a simulator. Not part of the final UI.</span></header>
 <main>
   <div id="view"></div>
   <button id="max" title="Enlarge the 3D view">⤢</button>
@@ -65,6 +72,7 @@
   <button id="dljson">JSON</button><button id="dlh">C header</button><button id="dlbin">UART frame</button>
   <pre id="struct"></pre>
 </aside>
+</div>
 <coil-force hidden></coil-force>
 <script type="importmap">{"imports":{"three":"/sim/vendor/three/build/three.module.js"}}</script>
 <script type="module" src="app.js"></script>
