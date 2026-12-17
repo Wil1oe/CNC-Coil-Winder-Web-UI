@@ -1,4 +1,4 @@
-// The printed bobbin parts as CAD solids (OpenCascade through replicad). `r` is the replicad module, already given its kernel.
+// The printed bobbin parts and the wound coils as CAD solids (OpenCascade through replicad). `r` is the replicad module, already given its kernel.
 // Frame: the rod is the x axis, +y is the wire groove. A bobbin half has x = 0 at the middle of the winding.
 import { FLANGE, CLAMP, PEG_R, PEG_LEN } from './coil.js';
 
@@ -55,4 +55,11 @@ export function spacerSolid(r, s) {
   return body;
 }
 
-export const partSolid = (r, p) => p.kind === 'spacer' ? spacerSolid(r, p.spec) : halfSolid(r, p.spec, p.side, p.half);
+/** The wound wire as one solid: the barrel outline grown by the winding build, minus the barrel. It starts at the left flange. */
+export function coilSolid(r, s) {
+  const x0 = -s.lengthMm / 2, x1 = x0 + s.widthMm, h = s.buildMm;
+  const outer = barrel(r, { ...s, radiusMm: s.radiusMm + h, insetMm: s.insetMm + h, filletMm: s.filletMm + h }, x0, x1);
+  return outer.cut(s.bare ? rod(r, s.rodMm / 2, x0 - 1, x1 + 1) : barrel(r, s, x0 - 1, x1 + 1));
+}
+
+export const partSolid = (r, p) => p.kind === 'coil' ? coilSolid(r, p.spec) : p.kind === 'spacer' ? spacerSolid(r, p.spec) : halfSolid(r, p.spec, p.side, p.half);

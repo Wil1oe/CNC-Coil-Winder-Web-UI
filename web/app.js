@@ -1,161 +1,43 @@
 import * as THREE from 'three';
-import { createForceView } from './forceview.js';
+import './coil-bobbins.js';
+import './coil-force.js';
+import { cadRun, download } from './cad.js';
+import { themeValue } from './theme.js';
 import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from '/sim/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { applySpindleEndShift, SPINDLE_END_PARTS, SPINDLE_END_SHIFT_MM } from '/sim/modelmods.js';
-import { sCurveSteps, buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
-import { buildSequence, sequenceHeader, outline, DEFAULT_DESIGN, DEFAULT_JOB, END, FLANGE, CLAMP, roomFor, newLengthMm, rodEndMm, ROD_LENGTH_MM, REACH_MM, RAIL_START_MM, RAIL_LENGTH_MM } from './coil.js';
+import { buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
+import { sequenceHeader, outline, END, FLANGE, CLAMP, ROD_LENGTH_MM, REACH_MM, RAIL_START_MM, RAIL_LENGTH_MM } from './coil.js';
 
 const $ = (id) => document.getElementById(id);
-const saved = JSON.parse(localStorage.coilJob || 'null') || { bobbins: [JSON.parse(localStorage.coilDesign || '{}')] };
-const settings = { ...DEFAULT_JOB, ...saved, bobbins: saved.bobbins.map((b) => ({ ...DEFAULT_DESIGN, ...b })) };
-let selected = 0, design = settings.bobbins[0];                  // `design`: the bobbin being edited
-let machine = { timer_hz: 1000000, mp_max: 2048, steps_per_rev: 800, carriage_steps_per_mm: 800 };   // replaced by /api/machine
-let seq = null, built = null, status = null;                     // built: the selected bobbin's part of seq
+// the design lives in <coil-bobbins>; the page follows it
+const bobbinsUi = document.querySelector('coil-bobbins'), forceUi = document.querySelector('coil-force');
+let settings = null, seq = null, status = null;
 
-// ---------------------------------------------------------------- form
-const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
-const JOB = ['offsetMm', 'spacerMm', 'rodMm', 'rodLengthMm', 'reachMm', 'railStartMm', 'railLengthMm', 'maxRadiusMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0', 'runMode'];
-function fillForm() { for (const k of [...NUMS, 'shape']) $(k).value = design[k] ?? ''; }
-for (const k of [...NUMS, 'shape']) $(k).oninput = () => { const e = $(k); design[k] = k === 'shape' ? e.value : e.value === '' ? (k === 'insulatedMm' ? null : NaN) : +e.value; update(); };
-for (const k of JOB) { $(k).value = settings[k]; $(k).oninput = () => { const e = $(k); settings[k] = k === 'runMode' ? e.value : e.value === '' ? NaN : +e.value; update(); }; }
-function select(i) { selected = i; design = settings.bobbins[i]; fillForm(); rebuild(); }
-$('add').onclick = () => { const lengthMm = newLengthMm(settings.bobbins, settings); if (lengthMm) { settings.bobbins.push({ ...DEFAULT_DESIGN, lengthMm }); select(settings.bobbins.length - 1); } };
-$('copy').onclick = () => { if (roomFor(settings.bobbins, settings, design)) { settings.bobbins.splice(selected + 1, 0, { ...design }); select(selected + 1); } };
-$('del').onclick = () => { if (settings.bobbins.length > 1) { settings.bobbins.splice(selected, 1); select(Math.max(0, selected - 1)); } };
-function drawTabs() {
-  $('tabs').replaceChildren(...settings.bobbins.map((_, i) => { const b = document.createElement('button'); b.textContent = i + 1; b.className = i === selected ? 'sel' : ''; b.onclick = () => select(i); return b; }));
-  $('btitle').textContent = `Bobbin ${selected + 1}`;
-  const n = settings.bobbins.length, more = roomFor(settings.bobbins, settings, design), length = newLengthMm(settings.bobbins, settings);
-  $('copy').disabled = !more; $('add').disabled = !length;
-  $('count').textContent = `${n} of ${n + more} bobbins (counting copies of bobbin ${selected + 1})` + (more ? '' : length ? `; "+ new" fits a ${length} mm one` : '; the shaft is full');
-}
-/** Side view of the shaft: distances from the home position, bobbins to scale. */
-function drawShaft() {
-  const g = $('shaft'); g.replaceChildren();
-  const add = (tag, a) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); g.appendChild(e); return e; };
-  const reach = settings.reachMm, rodEnd = rodEndMm(settings.rodLengthMm, settings.railStartMm), wide = Math.max(145, reach, rodEnd) + 6;
-  g.setAttribute('viewBox', `0 0 ${wide} 40`);
-  add('rect', { x: 0, y: 18, width: rodEnd, height: 4, fill: '#c9d1d9' });
-  add('line', { x1: reach, y1: 4, x2: reach, y2: 36, stroke: '#ff7b72', 'stroke-dasharray': '2 2', 'stroke-width': .7 });
-  (seq?.bobbins || []).forEach((b, i) => {
-    if (!b.stats) return;
-    const h = Math.min(18, b.stats.outerMm), r = add('rect', { x: b.startMm, y: 20 - h, width: b.stats.travelMm, height: 2 * h, fill: '#b8732f', stroke: i === selected ? '#4ea1ff' : '#6c7a89', 'stroke-width': i === selected ? 1.5 : .7, style: 'cursor:pointer' });
-    r.onclick = () => select(i);
-    for (const x of [b.startMm - END, b.startMm + b.spec?.lengthMm]) if (b.spec) add('rect', { x, y: 20 - Math.min(18, b.spec.outer), width: END, height: 2 * Math.min(18, b.spec.outer), fill: '#6c7a89' });
-    add('text', { x: b.startMm + b.stats.travelMm / 2, y: 22, fill: '#fff', 'font-size': 7, 'text-anchor': 'middle' }).textContent = i + 1;
-  });
-}
-
-// ---------------------------------------------------------------- cross-section editor
-const svg = $('section'), NS = 'http://www.w3.org/2000/svg';
-let view = 30, drag = null;
-const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.appendChild(e); return e; };
-const path = (pts) => 'M' + pts.map(([u, v]) => `${u.toFixed(2)},${(-v).toFixed(2)}`).join('L') + 'Z';
-function drawSection() {
-  const circle = design.shape === 'circle';
-  for (const c of ['circle', 'polygon']) for (const l of document.querySelectorAll('label.' + c)) l.hidden = (c === 'circle') !== circle;
-  const wire = built?.stats?.wireMm || 0, outer = (built?.stats?.outerMm || (circle ? design.radiusMm : design.insetMm * 1.4)) || 20;
-  if (!drag) view = Math.max(15, outer * 1.25);
-  svg.setAttribute('viewBox', `${-view} ${-view} ${2 * view} ${2 * view}`); svg.replaceChildren();
-  const px = view / 130;
-  const valid = circle ? design.radiusMm > 0 : design.sides >= 3 && design.insetMm > 0 && design.filletMm >= 0 && design.filletMm <= design.insetMm;
-  if (!valid) return;
-  if (built?.coil) el('path', { d: path(outline(design, design.layers * wire)), fill: '#b8732f', opacity: .75 });
-  el('path', { d: path(outline(design, 0)), fill: '#6c7a89', stroke: '#c9d1d9', 'stroke-width': px });
-  el('circle', { cx: 0, cy: 0, r: settings.rodMm / 2 || 4, fill: '#14171c' });
-  const dot = (x, y, color, name) => { const c = el('circle', { cx: x, cy: -y, r: 5 * px, fill: color, style: 'cursor:grab' }); c.dataset.h = name; };
-  if (circle) { el('line', { x1: 0, y1: 0, x2: design.radiusMm, y2: 0, stroke: '#4ea1ff', 'stroke-width': px }); dot(design.radiusMm, 0, '#4ea1ff', 'size'); }
-  else {
-    el('line', { x1: 0, y1: 0, x2: design.insetMm, y2: 0, stroke: '#4ea1ff', 'stroke-width': px }); dot(design.insetMm, 0, '#4ea1ff', 'size');
-    // the fillet handle sits on the middle of the first rounded corner
-    const n = design.sides, a = Math.PI / n, rc = (design.insetMm - design.filletMm) / Math.cos(a) + design.filletMm;
-    dot(rc * Math.cos(a), rc * Math.sin(a), '#f0a030', 'fillet');
-  }
-}
-const toSvg = (e) => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse()); return [q.x, -q.y]; };
-svg.addEventListener('pointerdown', (e) => { if (e.target.dataset.h) { drag = e.target.dataset.h; svg.setPointerCapture(e.pointerId); } });
-svg.addEventListener('pointermove', (e) => {
-  if (!drag) return;
-  const [x, y] = toSvg(e), half = (v) => Math.round(v * 2) / 2;
-  if (drag === 'size') {
-    const rod = settings.rodMm / 2 || 4, v = Math.max(design.shape === 'circle' ? rod : rod + 1, Math.min(100, half(x)));
-    if (design.shape === 'circle') design.radiusMm = v; else { design.insetMm = v; design.filletMm = Math.min(design.filletMm, v); }
-  } else {
-    const a = Math.PI / design.sides, rc = x * Math.cos(a) + y * Math.sin(a), sharp = design.insetMm / Math.cos(a);   // corner distance along its bisector
-    design.filletMm = Math.max(0, Math.min(design.insetMm, half((sharp - rc) / (1 / Math.cos(a) - 1))));
-  }
-  for (const k of ['radiusMm', 'insetMm', 'filletMm']) $(k).value = design[k];
-  update();
-});
-svg.addEventListener('pointerup', () => { drag = null; update(); });
-
-// ---------------------------------------------------------------- tabs
-const forceView = createForceView(() => design);
 for (const [id, on] of [['tabWind', false], ['tabForce', true]]) $(id).onclick = () => {
-  document.body.classList.toggle('force', on); $('tabForce').classList.toggle('sel', on); $('tabWind').classList.toggle('sel', !on); forceView.show(on);
+  document.body.classList.toggle('force', on); forceUi.hidden = !on; $('tabForce').classList.toggle('sel', on); $('tabWind').classList.toggle('sel', !on);
 };
+$('runMode').value = localStorage.coilRunMode || 'all';
+$('runMode').onchange = () => { localStorage.coilRunMode = $('runMode').value; };
 
-// ---------------------------------------------------------------- struct + stats
-let updateTimer = 0;
-function update() { clearTimeout(updateTimer); drawSection(); updateTimer = setTimeout(rebuild, 60); }
-function rebuild() {
-  localStorage.coilJob = JSON.stringify(settings);
-  seq = buildSequence(settings.bobbins, settings, machine, sCurveSteps);
-  built = seq.bobbins[selected] || null;
-  if (!seq.errors.some((e) => /rod|reach|rail/.test(e))) fitMachine();
-  drawTabs(); drawShaft(); drawSection();
-  const s = built?.stats, all = seq.bobbins.filter((b) => b.stats);
-  const time = all.reduce((t, b) => t + b.stats.seconds, 0);
-  $('stats').innerHTML = (s ? `<b>bobbin ${selected + 1}</b> at ${built.startMm.toFixed(1)} mm from home<br>${s.turnsPerLayer} turns per layer, ${s.totalTurns} total<br>wire ${s.wireMm.toFixed(3)} mm (bare ${s.bareMm.toFixed(3)}), ${s.lengthM.toFixed(2)} m<br>` +
-    `winding width ${s.travelMm.toFixed(2)} mm, outer radius ${s.outerMm.toFixed(1)} mm<br>spindle ${s.rpmFirst.toFixed(0)} rpm → ${s.rpmLast.toFixed(0)} rpm<br>` : '') +
-    (all.length ? `${all.length} bobbin${all.length > 1 ? 's' : ''}: winding time ${time.toFixed(1)} s (simulating takes about ${Math.ceil((time + 100) * 3 / 60)} min with homing)` : '');
-  const msg = [...seq.errors.map((e) => `<div class="err">${e}</div>`), ...seq.warnings.map((w) => `<div class="warn">${w}</div>`)];
-  $('msg').innerHTML = msg.join('');
+// ---------------------------------------------------------------- structs
+function changed(e) {
+  ({ settings, sequence: seq } = e);
+  forceUi.design = e.design;
+  if (!seq.errors.some((m) => /rod|reach|rail/.test(m))) fitMachine();
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
   $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
     Object.entries(st.coil || st.move).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n')).join('\n\n');
-  forceView.update();
-  if (!exporting) $('exportInfo').textContent = exportInfo();
   buttons();
 }
+bobbinsUi.addEventListener('coil-change', (e) => changed(e.detail));
 const busy = () => status && (status.state === 'building' || status.state === 'running');
 function buttons() {
   const ok = !!seq?.steps.length, active = !!job?.live;
-  $('export').disabled = !seq?.parts.length || exporting;
   $('run').disabled = !ok || active || busy(); for (const id of ['dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
   $('next').hidden = !job?.waiting; $('next').disabled = busy();
   if (job?.waiting) $('next').textContent = `▶ Next bobbin (${job.steps[job.i].index + 1} of ${job.bobbins.length})`;
 }
-// ---------------------------------------------------------------- CAD: the printed parts (in a worker, so the page stays responsive)
-const cad = new Worker(new URL('./cad.worker.js', import.meta.url), { type: 'module' }), waiting = new Map();
-let cadId = 0, exporting = false;
-cad.onmessage = ({ data }) => {
-  const w = waiting.get(data.id);
-  if (!w) return;
-  if (data.progress) { w.onProgress?.(data.progress); return; }
-  waiting.delete(data.id);
-  data.error ? w.reject(new Error(data.error)) : w.resolve(data);
-};
-cad.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error('CAD library did not load (run npm install in coil-designer) ' + (e.message || ''))); waiting.clear(); };
-const cadRun = (op, parts, onProgress) => new Promise((resolve, reject) => { waiting.set(++cadId, { resolve, reject, onProgress }); cad.postMessage({ id: cadId, op, parts }); });
-function exportInfo() {
-  const n = settings.bobbins.length, specs = seq?.bobbins.map((b) => b.spec) || [];
-  if (!seq?.parts.length) return 'Fix the errors above to export.';
-  const bolts = Object.entries(specs.reduce((t, s) => ({ ...t, [s.boltMm]: (t[s.boltMm] || 0) + 4 }), {})).map(([l, c]) => `${c}× M3×${l}`);
-  return `${seq.parts.length} STEP files, numbered from the motor end. Hardware: ${bolts.join(', ')} socket head bolts and ${4 * n} M3 nuts. Mount every groove facing the wire feed.`;
-}
-$('export').onclick = async () => {
-  const parts = seq.parts, b = $('export');
-  exporting = true; buttons(); $('exportInfo').textContent = 'Loading the CAD library…';
-  try {
-    const { zip } = await cadRun('zip', parts, (p) => { $('exportInfo').textContent = `Making STEP files… ${Math.round(p * 100)} %`; });
-    download('bobbins.zip', zip);
-    $('exportInfo').textContent = exportInfo();
-  } catch (e) { $('exportInfo').innerHTML = ''; $('exportInfo').textContent = 'Export failed: ' + e.message; }
-  finally { exporting = false; buttons(); }
-};
-function download(name, data) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 $('dljson').onclick = () => download('coils.json', JSON.stringify({ settings, steps: seq.steps }, null, 1));
 $('dlh').onclick = () => download('coil_design.h', sequenceHeader(seq.steps));
 $('dlbin').onclick = () => download('coil_frames.bin', new Blob(seq.steps.map((s) => s.type === 'wind' ? buildWindFrame(s.coil) : buildMoveFrame(s.move))));
@@ -165,12 +47,12 @@ const viewEl = $('view');
 let renderer = null;
 try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(devicePixelRatio); viewEl.appendChild(renderer.domElement); }
 catch (e) { $('hud').textContent = 'WebGL unavailable: no 3D view. ' + e.message; }
-const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14171c);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(themeValue(document.body, 'bg'));
 const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000); camera.position.set(315, 140, 95);
 const controls = new OrbitControls(camera, renderer?.domElement || viewEl); controls.target.set(188, 12, -48); controls.update();
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(200, 400, 300); scene.add(dl);
-scene.add(new THREE.GridHelper(800, 40, 0x2c343f, 0x20262e).translateY(-35).translateX(200));
+scene.add(new THREE.GridHelper(800, 40, themeValue(document.body, 'line'), themeValue(document.body, 'line')).translateY(-35).translateX(200));
 
 const AXIS = { y: 4, z: -65 };                                    // spindle rod axis in the model
 const NEAR_X = 54.5;                                              // carriage position of the near switch in the default wiring
@@ -300,7 +182,7 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
     rodMesh.scale.x = rodScale * (whole + dl) / whole; rodMesh.position.x = base.get(rodMesh) + dl / 2;
     rodMesh.scale.y = rodMesh.scale.z = (settings.rodMm || 8) / 8;
   };
-  $('hud').textContent = 'Model ready'; rebuild();
+  $('hud').textContent = 'Model ready'; if (seq) fitMachine();
 }, undefined, (e) => { $('hud').textContent = 'Model failed to load: ' + e.message; });
 
 // ---------------------------------------------------------------- simulation: send, follow the timeline, replay
@@ -371,7 +253,7 @@ function stepDone(s) {
   if (!pass) { fail([s.error, ...fails].filter(Boolean).join('; ') || 'the run did not pass'); return; }
   job.i++; job.sent = false;
   if (job.i >= job.steps.length) { job.live = false; finished(); return; }
-  if (settings.runMode === 'step' && step.type === 'wind') { job.waiting = true; return; }   // pause after each bobbin
+  if ($('runMode').value === 'step' && step.type === 'wind') { job.waiting = true; return; }   // pause after each bobbin
   send();
 }
 const fitted = () => job.fitted;
@@ -456,7 +338,8 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-fillForm();
+// the element has already built once, before this module's listener was added
+changed({ settings: bobbinsUi.settings, sequence: bobbinsUi.sequence, design: bobbinsUi.design });
+requestAnimationFrame(frame); tick();
 const m = await api('/api/machine').catch(() => null);
-if (m?.ok) machine = m.body;
-rebuild(); requestAnimationFrame(frame); tick();
+if (m?.ok) bobbinsUi.machine = m.body;

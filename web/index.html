@@ -4,73 +4,32 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Coil designer</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;display:grid;grid-template-columns:380px 1fr 340px;height:100vh;background:#14171c;color:#d5dbe3;font:13px system-ui,sans-serif}
-  aside{overflow:auto;padding:12px;background:#1a2029;border-right:1px solid #2c343f}
-  aside.r{border-right:0;border-left:1px solid #2c343f}
-  h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8d99a8;margin:14px 0 6px}
+  *{box-sizing:border-box} body{margin:0;display:grid;grid-template-columns:380px 1fr 340px;grid-template-rows:100vh;height:100vh;background:var(--coil-bg,#14171c);color:var(--coil-text,#d5dbe3);font:var(--coil-font,13px system-ui,sans-serif)}
+  aside{overflow:auto;padding:12px;background:var(--coil-panel,#1a2029);border-right:1px solid var(--coil-line,#2c343f)}
+  aside.r{border-right:0;border-left:1px solid var(--coil-line,#2c343f)}
+  h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--coil-muted,#8d99a8);margin:14px 0 6px}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
-  input,select{width:110px;background:#fff;border:1px solid #444;border-radius:4px;padding:2px 4px}
-  button{background:#27303c;color:#d5dbe3;border:1px solid #3a4554;border-radius:5px;padding:6px 10px;cursor:pointer;margin:2px}
-  button.go{background:#2f7d4f} button:disabled{opacity:.45;cursor:default}
-  svg{width:100%;background:#0f141a;border-radius:6px;touch-action:none}
+  select{font:inherit;width:110px;background:var(--coil-input-bg,#fff);color:var(--coil-input-text,#111);border:1px solid var(--coil-btn-line,#3a4554);border-radius:var(--coil-radius,5px);padding:2px 4px}
+  button{font:inherit;background:var(--coil-btn,#27303c);color:var(--coil-text,#d5dbe3);border:1px solid var(--coil-btn-line,#3a4554);border-radius:var(--coil-radius,5px);padding:6px 10px;cursor:pointer;margin:2px}
+  button.go{background:var(--coil-go,#2f7d4f);color:var(--coil-go-text,#fff)} button.sel{background:var(--coil-sel,#2d5d8f);color:var(--coil-go-text,#fff)} button:disabled{opacity:.45;cursor:default}
   main{position:relative;min-width:0} #view{position:absolute;inset:0} canvas{display:block}
-  #player{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;background:#1a2029ee;padding:8px;border-radius:8px}
-  #player input[type=range]{flex:1;width:auto} #player select{width:70px}
-  #hud{position:absolute;top:10px;left:10px;background:#1a2029dd;padding:8px 12px;border-radius:6px;white-space:pre-line}
-  #msg,.hint{color:#8d99a8} #pages button{width:48%}
-  .forceOnly{display:none} body.force .forceOnly{display:block} body.force #view,body.force #hud,body.force #player,body.force #windPanel{display:none}
-  body.force #forceMain{position:absolute;inset:0;display:flex;flex-direction:column;gap:6px;padding:8px} #section2d{flex:3;min-height:0;width:100%;touch-action:none;cursor:ew-resize} #graph{flex:2;min-height:0;width:100%;touch-action:none} button.sel{background:#2d5d8f} .err{color:#ff7b72} .warn{color:#e3b341} .ok{color:#56d364}
-  pre{background:#0f141a;padding:8px;border-radius:6px;max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
+  #player{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;background:var(--coil-panel,#1a2029);padding:8px;border-radius:var(--coil-radius,5px)}
+  #player input[type=range]{flex:1} #player select{width:70px}
+  #hud{position:absolute;top:10px;left:10px;background:var(--coil-panel,#1a2029);padding:8px 12px;border-radius:var(--coil-radius,5px);white-space:pre-line}
+  .hint{color:var(--coil-muted,#8d99a8)} #pages button{width:48%}
+  coil-force{grid-column:2 / -1;min-width:0} body.force main,body.force aside.r{display:none}
+  .err{color:var(--coil-err,#ff7b72)} .warn{color:var(--coil-warn,#e3b341)} .ok{color:var(--coil-ok,#56d364)}
+  pre{background:var(--coil-inset,#0f141a);padding:8px;border-radius:var(--coil-radius,5px);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
   progress{width:100%} [hidden]{display:none!important}
-  @media(max-width:1000px){body{grid-template-columns:1fr;height:auto}main{height:70vh}}
+  @media(max-width:1000px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:none;height:auto}main{height:70vh}coil-force{grid-column:1}}
 </style>
 </head>
 <body>
 <aside>
   <div id="pages"><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button></div>
-  <h2>Bobbins on the shaft</h2>
-  <div id="tabs"></div>
-  <div id="count" class="hint"></div>
-  <button id="add">+ new</button><button id="copy">copy</button><button id="del">remove</button>
-  <svg id="shaft" viewBox="0 0 145 40" height="90"></svg>
-  <label>Start offset from home (mm) <input id="offsetMm" type="number" step="1"></label>
-  <label>Spacer between bobbins (mm) <input id="spacerMm" type="number" step="1" min="2"></label>
-  <label>Spindle rod diameter (mm) <input id="rodMm" type="number" step="0.5" min="4" max="12"></label>
-  <label title="exposed rod from the motor-side coupler to the collar at the far bearing">Clear rod length (mm) <input id="rodLengthMm" type="number" step="0.5" min="60" max="600"></label>
-  <label title="motor end of the linear rail, measured from the motor end of the 2020 extrusion; the limit switches move with it">Rail start from motor end (mm) <input id="railStartMm" type="number" step="0.1" min="0"></label>
-  <label>Rail length (mm) <input id="railLengthMm" type="number" step="1" min="150"></label>
-  <label title="how far the carriage travels from home: where the far limit switch sits">Carriage reach (mm) <input id="reachMm" type="number" step="0.5" min="50" max="400"></label>
-  <label>Largest radius that can turn (mm) <input id="maxRadiusMm" type="number" step="1"></label>
-  <details><summary>Carriage move between bobbins</summary>
-    <label>Speed (mm/s) <input id="moveMmS" type="number"></label>
-    <label>Jerk (mm/s³) <input id="moveJerk" type="number"></label>
-    <label>Max acceleration (mm/s²) <input id="moveAccMax" type="number"></label>
-    <label>Start acceleration (mm/s²) <input id="moveAcc0" type="number"></label>
-  </details>
-  <h2 id="btitle">Bobbin</h2>
-  <label>Shape <select id="shape"><option value="circle">circle</option><option value="polygon">polygon</option></select></label>
-  <label class="circle">Radius (mm) <input id="radiusMm" type="number" step="0.5" min="2"></label>
-  <label class="polygon">Sides <input id="sides" type="number" min="3" max="24"></label>
-  <label class="polygon">Inset radius (mm) <input id="insetMm" type="number" step="0.5" min="3"></label>
-  <label class="polygon">Corner fillet (mm) <input id="filletMm" type="number" step="0.5" min="0"></label>
-  <svg id="section" viewBox="-30 -30 60 60" height="260"></svg>
-  <div class="hint">Cross-section. Drag the blue dot to size the bobbin, the orange dot to set the fillet.</div>
-  <h2>Winding</h2>
-  <label>Wire (AWG) <input id="awg" type="number" min="10" max="44"></label>
-  <label>Insulated diameter (mm) <input id="insulatedMm" type="number" step="0.001" placeholder="from AWG"></label>
-  <label>Coil length (mm) <input id="lengthMm" type="number" step="1"></label>
-  <label>Layers <input id="layers" type="number" min="1"></label>
-  <label>Wire speed (mm/s) <input id="velocityMmS" type="number" step="10"></label>
-  <label>Spindle direction <select id="spindleDir"><option value="1">+</option><option value="0">−</option></select></label>
-  <details><summary>S-curve settings</summary>
-    <label>Jerk (mm/s³) <input id="jerk" type="number"></label>
-    <label>Max acceleration (mm/s²) <input id="accMax" type="number"></label>
-    <label>Start acceleration (mm/s²) <input id="acc0" type="number"></label>
-    <label>Approach speed (steps/s) <input id="offsetSps" type="number"></label>
-  </details>
+  <coil-bobbins></coil-bobbins>
 </aside>
 <main>
-  <div id="forceMain" class="forceOnly"><canvas id="section2d"></canvas><canvas id="graph"></canvas></div>
   <div id="view"></div>
   <div id="hud">Loading model…</div>
   <div id="player">
@@ -80,37 +39,6 @@
   </div>
 </main>
 <aside class="r">
-  <div id="forcePanel" class="forceOnly">
-    <h2>Force estimate for the selected bobbin</h2>
-    <label>Other piece <select id="f_target"><option value="plunger">iron plunger</option><option value="plate">iron plate</option><option value="magnet">permanent magnet</option><option value="none">field only</option></select></label>
-    <label data-for="plunger magnet">Piece radius (mm) <input id="f_pieceRadiusMm" type="number" step="0.1"></label>
-    <label data-for="plunger magnet">Piece length (mm) <input id="f_pieceLengthMm" type="number" step="1"></label>
-    <label data-for="plate">Plate radius (mm) <input id="f_plateRadiusMm" type="number" step="1"></label>
-    <label data-for="plate">Plate thickness (mm) <input id="f_plateThickMm" type="number" step="0.5"></label>
-    <label data-for="magnet">Magnet remanence Br (T) <input id="f_br" type="number" step="0.01" title="N35 1.17, N42 1.32, N52 1.45"></label>
-    <label data-for="magnet">North pole <select id="f_polarity"><option value="1">away from coil</option><option value="-1">toward coil</option></select></label>
-    <h2>Drive</h2>
-    <label>Supply voltage (V) <input id="f_volts" type="number" step="0.5"></label>
-    <label>Current limit (A) <input id="f_ampLimit" type="number" step="0.1"></label>
-    <label>Ambient (°C) <input id="f_ambientC" type="number"></label>
-    <h2>Core and iron</h2>
-    <label>Core <select id="f_core"><option value="air">air</option><option value="iron">iron</option></select></label>
-    <div id="f_coreBox">
-      <label data-for="iron">Core radius (mm) <input id="f_coreRadiusMm" type="number" step="0.1"></label>
-      <label data-for="iron">Core length (mm) <input id="f_coreLengthMm" type="number" step="1" placeholder="bobbin"></label>
-    </div>
-    <label>Bore radius (mm) <input id="f_boreMm" type="number" step="0.1"></label>
-    <label>Iron permeability μr <input id="f_mur" type="number" step="50"></label>
-    <label>Iron saturation (T) <input id="f_bsat" type="number" step="0.1"></label>
-    <div id="fresult"></div>
-  </div>
-  <div id="windPanel">
-  <h2>Coil</h2>
-  <div id="stats"></div>
-  <div id="msg"></div>
-  <h2>Print the bobbins</h2>
-  <button id="export" disabled>Export bobbins (STEP, zip)</button>
-  <div id="exportInfo" class="hint"></div>
   <h2>Simulation</h2>
   <label>Run <select id="runMode" style="width:190px"><option value="all">all bobbins</option><option value="step">one at a time</option></select></label>
   <button id="run" class="go" disabled>▶ Wind it</button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop">■ End session</button>
@@ -121,8 +49,8 @@
   <h2>Structs the firmware receives, in order</h2>
   <button id="dljson">JSON</button><button id="dlh">C header</button><button id="dlbin">UART frame</button>
   <pre id="struct"></pre>
-  </div>
 </aside>
+<coil-force hidden></coil-force>
 <script type="importmap">{"imports":{"three":"/sim/vendor/three/build/three.module.js"}}</script>
 <script type="module" src="app.js"></script>
 </body>

@@ -79,6 +79,13 @@ export function partList(specs, spacerMm) {
   return parts;
 }
 
+/** The wound coils as solids, one per bobbin from the motor end: the outer shape of the last layer, hollow where the barrel goes.
+ *  In the frame of the bobbin's own parts, so each drops onto its bobbin in CAD. */
+export function coilList(bobbins) {
+  return bobbins.map((b, i) => ({ file: `${String(i + 1).padStart(2, '0')}_coil-${i + 1}.step`, kind: 'coil', index: i,
+    spec: { ...b.spec, buildMm: b.coil.layer_count * b.coil.wire_diameter_um / 1000, widthMm: b.stats.travelMm } }));
+}
+
 /** machine: {timer_hz, mp_max, steps_per_rev, carriage_steps_per_mm, homed_steps?}. -> {errors, warnings, coil, stats} */
 export function buildCoil(design, machine, sCurveSteps, rodMm = 8) {
   const d = { ...DEFAULT_DESIGN, ...design }, errors = [], warnings = [];
@@ -165,7 +172,7 @@ export function buildSequence(bobbins, job, machine, sCurveSteps) {
   else if (j.offsetMm - END + homeFromCouplerMm(j.railStartMm) < 1) errors.push('the first bobbin would sit in the spindle coupler: increase the start offset or move the rail away from the motors');
   if (bobbins.length > 1 && !(j.spacerMm >= MIN_SPACER_MM && j.spacerMm <= 100)) errors.push(`the spacer length must be ${MIN_SPACER_MM} to 100 mm`);
   if (bobbins.length > 1 && !(j.moveMmS > 0 && j.moveJerk > 0 && j.moveAccMax > 0 && j.moveAcc0 >= 0)) errors.push('carriage move speed, jerk and acceleration must be above 0');
-  if (errors.length) return { errors, warnings, bobbins: out, steps, parts: [] };
+  if (errors.length) return { errors, warnings, bobbins: out, steps, parts: [], coils: [] };
   const spmm = machine.carriage_steps_per_mm, rodEnd = rodEndMm(j.rodLengthMm, j.railStartMm);
   machine = { ...machine, homed_steps: Math.round(j.reachMm * spmm) };   // the far switch is put where the reach says
   let startMm = j.offsetMm, pos = 0;                            // pos: carriage steps from home
@@ -191,7 +198,8 @@ export function buildSequence(bobbins, job, machine, sCurveSteps) {
     startMm += spec.lengthMm + 2 * END + j.spacerMm;
   });
   const specs = out.map((b) => b.spec);
-  return { errors, warnings, bobbins: out, steps: errors.length ? [] : steps, parts: errors.length || specs.some((x) => !x) ? [] : partList(specs, j.spacerMm) };
+  const built = !errors.length && specs.every(Boolean);
+  return { errors, warnings, bobbins: out, steps: errors.length ? [] : steps, parts: built ? partList(specs, j.spacerMm) : [], coils: built ? coilList(out) : [] };
 }
 
 /** All structs of a sequence as C initialisers, in the order they are sent. */

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 // The printed parts, built with the real CAD kernel in Node.
 import * as r from 'replicad';
 import init from 'replicad-opencascadejs';
-import { bobbinSpec, partList, DEFAULT_DESIGN, END, FLANGE, CLAMP } from './web/coil.js';
+import { bobbinSpec, partList, coilList, outline, DEFAULT_DESIGN, END, FLANGE, CLAMP } from './web/coil.js';
 import { partSolid } from './web/bobbin.js';
 import { zip, crc32 } from './web/zip.js';
 r.setOC(await init({ wasmBinary: fs.readFileSync(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
@@ -38,6 +38,14 @@ for (const [name, design, rod, wire] of cases) {
   }
   const shaft = r.makeCylinder(rod / 2, 500, [-100, 0, 0], [1, 0, 0]);
   placed.forEach((s, i) => assert.ok(vol(s, shaft) < 1e-3, `${name}: rod hits ${parts[i].file}`));
+  // the wound coil: one solid that sits on the bobbin without cutting into it, as big as the winding
+  const d = { ...DEFAULT_DESIGN, ...design }, widthMm = Math.floor(spec.lengthMm / wire) * wire, buildMm = d.layers * wire;
+  const [c] = coilList([{ spec, coil: { layer_count: d.layers, wire_diameter_um: wire * 1000 }, stats: { travelMm: widthMm } }]), coil = partSolid(r, c);
+  assert.ok(r.measureVolume(coil) > 0, `${name}: coil empty`);
+  for (let i = 0; i < 4; i++) assert.ok(vol(coil, solids[i]) < 1e-3, `${name}: coil cuts into ${parts[i].file} by ${vol(coil, solids[i])}`);
+  const [[x0, y0], [x1, y1]] = coil.boundingBox.bounds, ys = outline(d, buildMm, 4000).map((p) => p[0]);
+  assert.ok(Math.abs(x0 + spec.lengthMm / 2) < 0.01 && Math.abs(x1 - x0 - widthMm) < 0.01, `${name}: coil runs from ${x0} to ${x1}`);
+  assert.ok(Math.abs((y1 - y0) - (Math.max(...ys) - Math.min(...ys))) < 0.05 || d.shape === 'polygon', `${name}: coil is ${y1 - y0} across`);
   const bb = placed[0].boundingBox.bounds;
   console.log('ok', name.padEnd(16), 'R', spec.outer, 'swing', spec.swing.toFixed(1), 'M3x' + spec.boltMm, 'x', bb[0][0].toFixed(1), bb[1][0].toFixed(1));
 }
@@ -54,4 +62,15 @@ for (const [name, design, rod, wire] of cases) {
   assert.equal(v.getUint32(14, true), crc32(files[0].data));
   if (process.argv[2]) fs.writeFileSync(process.argv[2], z);
   console.log(`export ok: ${files.length} STEP files, ${(z.length / 1024).toFixed(0)} kB`);
+}
+// the coil export: one STEP solid per bobbin
+{
+  const specs = [bobbinSpec(DEFAULT_DESIGN, 8, 0.45), bobbinSpec({ ...DEFAULT_DESIGN, shape: 'polygon', sides: 4, insetMm: 10, filletMm: 2 }, 8, 0.45)];
+  const coils = coilList(specs.map((spec) => ({ spec, coil: { layer_count: 3, wire_diameter_um: 450 }, stats: { travelMm: 29.7 } })));
+  assert.deepEqual(coils.map((c) => c.file), ['01_coil-1.step', '02_coil-2.step']);
+  for (const c of coils) {
+    const text = await partSolid(r, c).blobSTEP().text();
+    assert.equal(text.match(/MANIFOLD_SOLID_BREP/g).length, 1, c.file + ' is not one solid');
+  }
+  console.log('coil export ok');
 }

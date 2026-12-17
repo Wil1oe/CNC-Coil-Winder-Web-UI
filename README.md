@@ -42,6 +42,36 @@ and key into the clamps with pegs. The page says which bolt length to buy (M3x18
 * Export is refused when the stack does not fit: carriage reach, the far bearing block, or the largest radius.
 * Bores are 0.2 mm over the rod. Print one half first and check the fit on your printer.
 
+## Exporting the coils
+**Export coils** downloads one STEP file per bobbin (`01_coil-1.step`, ...): the wound wire as a solid sleeve with the outer shape of
+the last layer, hollow where the barrel goes. Individual turns are not modelled. Each uses the same origin and axes as its bobbin's
+parts, so it drops onto the bobbin in CAD.
+
+## Using the parts in another page
+The bobbin design and the force estimate are web components with their own styles (shadow DOM). The page here is built from them.
+
+```html
+<coil-bobbins></coil-bobbins>
+<coil-force></coil-force>      <!-- give it a height -->
+<script type="module">
+  import './coil-bobbins.js';
+  import './coil-force.js';
+  const bobbins = document.querySelector('coil-bobbins'), force = document.querySelector('coil-force');
+  bobbins.addEventListener('coil-change', (e) => { force.design = e.detail.design; });   // e.detail: settings, sequence, selected, design
+  // bobbins.machine = await (await fetch('/api/machine')).json();   // the firmware's timer and step constants
+</script>
+```
+
+`<coil-bobbins>` also has `settings` (read or assign all inputs) and `sequence` (the structs and part lists). Both take a
+`storage-key` attribute for where they keep their inputs. The host must serve `web/`, the simulator's `/sim/scurve.js`, and for the
+exports `/vendor/replicad/` and `/vendor/opencascade/` (see `server.mjs`).
+
+Their sections are exposed as CSS parts (`coil-bobbins::part(shaft | coil | bobbin | winding | machine)`,
+`coil-force::part(drawings | panel | piece | drive | iron | result)`), so a host page can arrange them.
+
+Colours, corner radius and font are CSS variables (`--coil-panel`, `--coil-accent`, ...; the list is in `web/theme.js`). Set them on
+any ancestor to restyle the components.
+
 ## Force tab
 A rough estimate for the selected bobbin: force on an iron plunger, iron plate or permanent magnet (or just the field), with a
 cut-away showing field lines and a force-versus-distance graph. Inputs: supply voltage and current limit, air or iron core, piece
