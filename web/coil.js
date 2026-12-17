@@ -29,19 +29,62 @@ export const perimeterMm = (d) => d.shape === 'circle' ? 2 * Math.PI * d.radiusM
   : 2 * d.sides * (d.insetMm - d.filletMm) * Math.tan(Math.PI / d.sides) + 2 * Math.PI * d.filletMm;
 export const cornerRadiusMm = (d) => d.shape === 'circle' ? d.radiusMm : (d.insetMm - d.filletMm) / Math.cos(Math.PI / d.sides) + d.filletMm;
 
+// ---------------------------------------------------------------- printed bobbin: sizes (the solids are made in bobbin.js)
+export const FLANGE = 1.5, CLAMP = 8, END = FLANGE + CLAMP;       // each end of a bobbin reaches END mm past the winding
+export const MIN_SPACER_MM = 2, PEG_R = 1.5, PEG_LEN = 2.5;
+/** Room in the simulator's model: the rod bearing block starts 163 mm past the home feed position; 33 mm radius clears the bench. */
+export const ROD_END_MM = 163, MAX_RADIUS_MM = 33;
+const BOLT_LENGTHS = [12, 14, 16, 18, 20, 25, 30, 35, 40];
+
+/** design + rod diameter + insulated wire diameter -> the dimensions of one printed bobbin (mm). */
+export function bobbinSpec(d, rodMm, wireMm) {
+  const ri = rodMm / 2 + 0.1;                                      // bore
+  const seat = ri + 3.9, boltZ = ri + 3.4;                         // flats for bolt head and nut; bolt centre from the rod axis
+  const step = boltZ - 2.85;                                       // side wall of the flat: it stops the nut turning
+  const bare = d.shape === 'circle' && d.radiusMm < rodMm / 2 + 0.05;      // no barrel: wound straight onto the rod
+  const coilOuter = cornerRadiusMm(d) + d.layers * wireMm;
+  const minR = Math.ceil((Math.hypot(boltZ + 2.75, seat) - 0.01) * 2) / 2;
+  const outer = Math.max(minR, Math.ceil((coilOuter + 2) * 2) / 2);        // flange and clamp radius
+  const barrelTop = d.shape === 'circle' ? d.radiusMm : d.insetMm;
+  const grooveHalf = Math.max(0.9, wireMm / 2 + 0.25);
+  return { rodMm, ri, seat, boltZ, step, bare, outer, lengthMm: d.lengthMm,
+    shape: d.shape, radiusMm: d.radiusMm, sides: d.sides, insetMm: d.insetMm, filletMm: d.filletMm,
+    grooveFloor: Math.max(barrelTop, ri + 0.9), grooveHalf, grooveFlare: Math.min(grooveHalf + 1.7, step - 0.2),
+    boltMm: BOLT_LENGTHS.find((l) => l >= 2 * seat + 2) ?? Math.ceil(2 * seat + 2),
+    swing: Math.max(outer, Math.hypot(boltZ + 2.75, seat + 3)) };          // largest radius that turns, bolt heads included
+}
+
+/** The printed parts of a whole stack, in the order they sit on the rod from the motor end. */
+export function partList(specs, spacerMm) {
+  const parts = [];
+  const add = (name, part) => parts.push({ file: `${String(parts.length + 1).padStart(2, '0')}_${name}.step`, ...part });
+  specs.forEach((spec, i) => {
+    for (const side of ['left', 'right']) for (const half of ['top', 'bottom']) add(`bobbin-${i + 1}_${side}_${half}`, { kind: 'half', index: i, side, half, spec });
+    const next = specs[i + 1];
+    if (next) {
+      const outer = Math.min(spec.outer, next.outer);
+      add(`spacer-${i + 1}-${i + 2}`, { kind: 'spacer', index: i, spec: { ri: spec.ri, outer, lengthMm: spacerMm, seat: spec.seat,
+        grooveFloor: Math.min(spec.grooveFloor, next.grooveFloor, outer - 1), grooveHalf: Math.max(spec.grooveHalf, next.grooveHalf), grooveFlare: Math.max(spec.grooveFlare, next.grooveFlare) } });
+    }
+  });
+  return parts;
+}
+
 /** machine: {timer_hz, mp_max, steps_per_rev, carriage_steps_per_mm, homed_steps?}. -> {errors, warnings, coil, stats} */
-export function buildCoil(design, machine, sCurveSteps) {
+export function buildCoil(design, machine, sCurveSteps, rodMm = 8) {
   const d = { ...DEFAULT_DESIGN, ...design }, errors = [], warnings = [];
   const need = (ok, msg) => { if (!(ok)) errors.push(msg); };
-  if (d.shape === 'circle') need(d.radiusMm >= 4 && d.radiusMm <= 100, 'radius must be 4 to 100 mm (the shaft is 8 mm across)');
+  const half = rodMm / 2, wall = `${rodMm} mm rod`;
+  if (d.shape === 'circle') need((Math.abs(d.radiusMm - half) < 0.05 || d.radiusMm >= half + 1) && d.radiusMm <= 100,
+    `radius must be ${half} mm (no barrel: wound on the ${wall}) or ${half + 1} to 100 mm (a 1 mm wall)`);
   else {
     need(d.shape === 'polygon', 'unknown shape');
     need(Number.isInteger(d.sides) && d.sides >= 3 && d.sides <= 24, 'side count must be 3 to 24');
-    need(d.insetMm >= 4 && d.insetMm <= 100, 'inset radius must be 4 to 100 mm (the shaft is 8 mm across)');
+    need(d.insetMm >= half + 1 && d.insetMm <= 100, `inset radius must be ${half + 1} to 100 mm (a 1 mm wall around the ${wall})`);
     need(d.filletMm >= 0 && d.filletMm <= d.insetMm, 'corner fillet must be between 0 and the inset radius');
   }
   need(Number.isInteger(d.awg) && d.awg >= 10 && d.awg <= 44, 'AWG must be a whole number from 10 to 44');
-  need(d.lengthMm > 0, 'coil length must be above 0');
+  need(d.lengthMm >= 2 && d.lengthMm <= 200, 'coil length must be 2 to 200 mm');
   need(Number.isInteger(d.layers) && d.layers >= 1 && d.layers <= 512, 'layer count must be 1 to 512');
   need(d.offsetMm > 0, 'start offset must be above 0 (the carriage rests on the near switch at home)');
   need(d.velocityMmS > 0 && d.jerk > 0 && d.accMax > 0 && d.acc0 >= 0, 'wire speed, jerk and acceleration must be above 0');
@@ -77,8 +120,7 @@ export function buildCoil(design, machine, sCurveSteps) {
     rpmFirst: stepsPerSec(0) / spr * 60, rpmLast: stepsPerSec(d.layers - 1) / spr * 60, accelSteps: up.accel.length, decelSteps: down.decel.length, effectiveRadiusMm: radiusUm / 1000 } };
 }
 
-export const DEFAULT_JOB = { offsetMm: 10, gapMm: 5, runMode: 'all', moveMmS: 10, moveJerk: 2000, moveAccMax: 100, moveAcc0: 10 };
-export const MIN_GAP_MM = 3;                                   // two 1.5 mm flanges
+export const DEFAULT_JOB = { offsetMm: 10, spacerMm: 6, rodMm: 8, maxRadiusMm: MAX_RADIUS_MM, runMode: 'all', moveMmS: 10, moveJerk: 2000, moveAccMax: 100, moveAcc0: 10 };
 export const MAX_BOBBINS = 20;
 
 /** bobbins: designs (see DEFAULT_DESIGN); job: DEFAULT_JOB fields. The first coil approaches from home itself; every later one is
@@ -88,16 +130,23 @@ export function buildSequence(bobbins, job, machine, sCurveSteps) {
   const j = { ...DEFAULT_JOB, ...job }, errors = [], warnings = [], out = [], steps = [];
   if (!(bobbins.length >= 1 && bobbins.length <= MAX_BOBBINS)) errors.push(`1 to ${MAX_BOBBINS} bobbins`);
   if (!(j.offsetMm > 0)) errors.push('start offset must be above 0 (the carriage rests on the near switch at home)');
-  if (bobbins.length > 1 && !(j.gapMm >= MIN_GAP_MM)) errors.push(`the gap between bobbins must be at least ${MIN_GAP_MM} mm (the flanges)`);
+  if (!(j.rodMm >= 4 && j.rodMm <= 12)) errors.push('rod diameter must be 4 to 12 mm');
+  if (!(j.maxRadiusMm > 0)) errors.push('maximum radius must be above 0');
+  if (bobbins.length > 1 && !(j.spacerMm >= MIN_SPACER_MM && j.spacerMm <= 100)) errors.push(`the spacer length must be ${MIN_SPACER_MM} to 100 mm`);
   if (bobbins.length > 1 && !(j.moveMmS > 0 && j.moveJerk > 0 && j.moveAccMax > 0 && j.moveAcc0 >= 0)) errors.push('carriage move speed, jerk and acceleration must be above 0');
-  if (errors.length) return { errors, warnings, bobbins: out, steps };
+  if (errors.length) return { errors, warnings, bobbins: out, steps, parts: [] };
   const spmm = machine.carriage_steps_per_mm;
   let startMm = j.offsetMm, pos = 0;                            // pos: carriage steps from home
   bobbins.forEach((design, index) => {
-    const b = buildCoil({ ...design, offsetMm: startMm }, machine, sCurveSteps), tag = bobbins.length > 1 ? `bobbin ${index + 1}: ` : '';
+    const b = buildCoil({ ...design, offsetMm: startMm }, machine, sCurveSteps, j.rodMm), tag = bobbins.length > 1 ? `bobbin ${index + 1}: ` : '';
     errors.push(...b.errors.map((e) => tag + e)); warnings.push(...b.warnings.map((w) => tag + w));
     out.push({ ...b, startMm });
     if (!b.coil || errors.length) return;
+    const spec = bobbinSpec({ ...DEFAULT_DESIGN, ...design }, j.rodMm, b.stats.wireMm), end = startMm + spec.lengthMm + END;
+    out[index].spec = spec;
+    if (spec.swing > j.maxRadiusMm) errors.push(`${tag}too big to turn: radius ${spec.swing.toFixed(1)} mm, the limit is ${j.maxRadiusMm} mm`);
+    if (end > ROD_END_MM) errors.push(`${tag}does not fit on the rod: it ends ${end.toFixed(1)} mm past home, the end bearing is at ${ROD_END_MM} mm`);
+    if (index < bobbins.length - 1 && b.coil.layer_count % 2 === 0) errors.push(`${tag}needs an odd number of layers, so the wire ends at the side facing the next bobbin`);
     const travel = Math.round(b.coil.turns_per_layer * b.coil.wire_diameter_um * spmm / 1000), start = b.coil.start_offset_steps;
     if (index > 0) {
       const m = sCurveSteps({ steps: start - pos, vel: j.moveMmS * spmm, jerk: j.moveJerk * spmm, accMax: j.moveAccMax * spmm, acc0: j.moveAcc0 * spmm, hz: machine.timer_hz, maxLen: machine.mp_max });
@@ -107,9 +156,10 @@ export function buildSequence(bobbins, job, machine, sCurveSteps) {
     }
     steps.push({ type: 'wind', index, coil: b.coil });
     pos = start + (b.coil.layer_count % 2 ? travel : 0);
-    startMm += b.stats.travelMm + j.gapMm;
+    startMm += spec.lengthMm + 2 * END + j.spacerMm;
   });
-  return { errors, warnings, bobbins: out, steps: errors.length ? [] : steps };
+  const specs = out.map((b) => b.spec);
+  return { errors, warnings, bobbins: out, steps: errors.length ? [] : steps, parts: errors.length || specs.some((x) => !x) ? [] : partList(specs, j.spacerMm) };
 }
 
 /** All structs of a sequence as C initialisers, in the order they are sent. */

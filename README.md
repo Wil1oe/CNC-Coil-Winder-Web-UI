@@ -2,8 +2,9 @@
 
 A web page to specify a coil and see the coil-winder simulator wind it with real firmware.
 
+    npm install                     # once: the CAD library (replicad / OpenCascade, about 60 MB)
     node server.mjs [port=8750]     # also starts a private simulator on port+1 (localhost only)
-    node test.mjs                   # geometry and struct tests, firmware run on the PC (needs gcc)
+    npm test                        # geometry, struct and CAD tests; firmware run on the PC (needs gcc)
 
 It needs the simulator project next to it (`../sim`, or set `SIM_DIR`), with its QEMU and ESP-IDF tools for the web page.
 `SIM_URL=http://host:port` uses a simulator that is already running instead. The page listens on all interfaces, so use it only
@@ -11,16 +12,30 @@ on a network you trust; `COIL_TOKEN` protects run and stop.
 
 ## What you set
 * Bobbin: circle (radius) or polygon (sides, inset radius, corner fillet), by number or by dragging the cross-section.
-  The minimum radius is 4 mm, the size of the 8 mm shaft.
+  The barrel wall is at least 1 mm, or nothing: a round coil with a radius of half the rod diameter is wound on the rod.
 * Wire: AWG (insulated diameter is estimated; override it from your datasheet), coil length, layers.
 * Start offset from home, wire speed, spindle direction, S-curve limits.
+* Spindle rod diameter (4 to 12 mm) and the largest radius that can turn (33 mm clears the bench in the model).
 
 Turns per layer = coil length / insulated diameter, rounded down.
 
 ## Several bobbins
-Add or copy bobbins; each has its own shape, wire and layers. They sit along the shaft with the gap you set (3 mm minimum).
+Add or copy bobbins; each has its own shape, wire and layers. They sit along the shaft with printed spacers between them (6 mm by default, 2 mm minimum),
+so neighbouring windings are 19 mm plus the spacer apart. Every bobbin except the last needs an odd number of layers, so that
+its wire ends on the side facing the next one.
 The designer sends coil 1, a carriage move (s-curve, spindle stopped), coil 2, and so on. **Run** does them all, or one at a
 time with a **Next bobbin** button. The page sends each step, so keep it open while it runs.
+
+## Printing the bobbins
+**Export bobbins** downloads a zip of STEP files, numbered in the order they sit on the rod from the motor end. Each bobbin is
+four pieces (left and right, top and bottom) that clamp the rod with two M3 bolts and nuts per end; the spacers are one piece
+and key into the clamps with pegs. The page says which bolt length to buy (M3x18 for an 8 mm rod).
+
+* A groove in the clamps and spacers carries the wire from one bobbin to the next. Fit every part with its groove toward the
+  wire feed before starting. Each winding is a whole number of turns, so the grooves face the feed again when it ends.
+* Flanges and clamps grow with the coil (2 mm past the outer layer). Bolt heads need at least 15 mm radius on an 8 mm rod.
+* Export is refused when the stack does not fit: carriage reach, the far bearing block, or the largest radius.
+* Bores are 0.2 mm over the rod. Print one half first and check the fit on your printer.
 
 ## Force tab
 A rough estimate for the selected bobbin: force on an iron plunger, iron plate or permanent magnet (or just the field), with a
@@ -33,6 +48,6 @@ One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART 
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.
 
 ## 3D view
-The simulator's winder model, plus a bobbin (added when the simulation starts) and a stand-in wire feed on the carriage.
+The simulator's winder model, plus the printed bobbins and spacers (added when the simulation starts) and a stand-in wire feed on the carriage.
 The playback follows the pin signals the firmware produced. The simulation is slower than real time: homing alone takes
 several minutes.

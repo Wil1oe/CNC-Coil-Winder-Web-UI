@@ -4,7 +4,7 @@ import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitCont
 import { GLTFLoader } from '/sim/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { applySpindleEndShift } from '/sim/modelmods.js';
 import { sCurveSteps, buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
-import { buildSequence, sequenceHeader, outline, DEFAULT_DESIGN, DEFAULT_JOB, MAX_BOBBINS } from './coil.js';
+import { buildSequence, sequenceHeader, outline, DEFAULT_DESIGN, DEFAULT_JOB, MAX_BOBBINS, END, FLANGE, CLAMP } from './coil.js';
 
 const $ = (id) => document.getElementById(id);
 const saved = JSON.parse(localStorage.coilJob || 'null') || { bobbins: [JSON.parse(localStorage.coilDesign || '{}')] };
@@ -15,7 +15,7 @@ let seq = null, built = null, status = null;                     // built: the s
 
 // ---------------------------------------------------------------- form
 const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
-const JOB = ['offsetMm', 'gapMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0', 'runMode'];
+const JOB = ['offsetMm', 'spacerMm', 'rodMm', 'maxRadiusMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0', 'runMode'];
 function fillForm() { for (const k of [...NUMS, 'shape']) $(k).value = design[k] ?? ''; }
 for (const k of [...NUMS, 'shape']) $(k).oninput = () => { const e = $(k); design[k] = k === 'shape' ? e.value : e.value === '' ? (k === 'insulatedMm' ? null : NaN) : +e.value; update(); };
 for (const k of JOB) { $(k).value = settings[k]; $(k).oninput = () => { const e = $(k); settings[k] = k === 'runMode' ? e.value : e.value === '' ? NaN : +e.value; update(); }; }
@@ -38,6 +38,7 @@ function drawShaft() {
     if (!b.stats) return;
     const h = Math.min(18, b.stats.outerMm), r = add('rect', { x: b.startMm, y: 20 - h, width: b.stats.travelMm, height: 2 * h, fill: '#b8732f', stroke: i === selected ? '#4ea1ff' : '#6c7a89', 'stroke-width': i === selected ? 1.5 : .7, style: 'cursor:pointer' });
     r.onclick = () => select(i);
+    for (const x of [b.startMm - END, b.startMm + b.spec?.lengthMm]) if (b.spec) add('rect', { x, y: 20 - Math.min(18, b.spec.outer), width: END, height: 2 * Math.min(18, b.spec.outer), fill: '#6c7a89' });
     add('text', { x: b.startMm + b.stats.travelMm / 2, y: 22, fill: '#fff', 'font-size': 7, 'text-anchor': 'middle' }).textContent = i + 1;
   });
 }
@@ -58,7 +59,7 @@ function drawSection() {
   if (!valid) return;
   if (built?.coil) el('path', { d: path(outline(design, design.layers * wire)), fill: '#b8732f', opacity: .75 });
   el('path', { d: path(outline(design, 0)), fill: '#6c7a89', stroke: '#c9d1d9', 'stroke-width': px });
-  el('circle', { cx: 0, cy: 0, r: 4, fill: '#14171c' });
+  el('circle', { cx: 0, cy: 0, r: settings.rodMm / 2 || 4, fill: '#14171c' });
   const dot = (x, y, color, name) => { const c = el('circle', { cx: x, cy: -y, r: 5 * px, fill: color, style: 'cursor:grab' }); c.dataset.h = name; };
   if (circle) { el('line', { x1: 0, y1: 0, x2: design.radiusMm, y2: 0, stroke: '#4ea1ff', 'stroke-width': px }); dot(design.radiusMm, 0, '#4ea1ff', 'size'); }
   else {
@@ -74,7 +75,7 @@ svg.addEventListener('pointermove', (e) => {
   if (!drag) return;
   const [x, y] = toSvg(e), half = (v) => Math.round(v * 2) / 2;
   if (drag === 'size') {
-    const v = Math.max(4, Math.min(100, half(x)));
+    const rod = settings.rodMm / 2 || 4, v = Math.max(design.shape === 'circle' ? rod : rod + 1, Math.min(100, half(x)));
     if (design.shape === 'circle') design.radiusMm = v; else { design.insetMm = v; design.filletMm = Math.min(design.filletMm, v); }
   } else {
     const a = Math.PI / design.sides, rc = x * Math.cos(a) + y * Math.sin(a), sharp = design.insetMm / Math.cos(a);   // corner distance along its bisector
@@ -98,6 +99,7 @@ function rebuild() {
   localStorage.coilJob = JSON.stringify(settings);
   seq = buildSequence(settings.bobbins, settings, machine, sCurveSteps);
   built = seq.bobbins[selected] || null;
+  if (rodMesh && settings.rodMm >= 4 && settings.rodMm <= 12) rodMesh.scale.y = rodMesh.scale.z = settings.rodMm / 8;
   drawTabs(); drawShaft(); drawSection();
   const s = built?.stats, all = seq.bobbins.filter((b) => b.stats);
   const time = all.reduce((t, b) => t + b.stats.seconds, 0);
@@ -105,21 +107,50 @@ function rebuild() {
     `winding width ${s.travelMm.toFixed(2)} mm, outer radius ${s.outerMm.toFixed(1)} mm<br>spindle ${s.rpmFirst.toFixed(0)} rpm → ${s.rpmLast.toFixed(0)} rpm<br>` : '') +
     (all.length ? `${all.length} bobbin${all.length > 1 ? 's' : ''}: winding time ${time.toFixed(1)} s (simulating takes about ${Math.ceil((time + 100) * 3 / 60)} min with homing)` : '');
   const msg = [...seq.errors.map((e) => `<div class="err">${e}</div>`), ...seq.warnings.map((w) => `<div class="warn">${w}</div>`)];
-  seq.bobbins.forEach((b, i) => { if (b.stats && clearance && b.stats.outerMm > clearance) msg.push(`<div class="warn">bobbin ${i + 1}: outer radius ${b.stats.outerMm.toFixed(1)} mm would hit the frame below the spindle (about ${clearance.toFixed(1)} mm clear)</div>`); });
   $('msg').innerHTML = msg.join('');
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
   $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
     Object.entries(st.coil || st.move).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n')).join('\n\n');
   forceView.update();
+  if (!exporting) $('exportInfo').textContent = exportInfo();
   buttons();
 }
 const busy = () => status && (status.state === 'building' || status.state === 'running');
 function buttons() {
   const ok = !!seq?.steps.length, active = !!job?.live;
+  $('export').disabled = !seq?.parts.length || exporting;
   $('run').disabled = !ok || active || busy(); for (const id of ['dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
   $('next').hidden = !job?.waiting; $('next').disabled = busy();
   if (job?.waiting) $('next').textContent = `▶ Next bobbin (${job.steps[job.i].index + 1} of ${job.bobbins.length})`;
 }
+// ---------------------------------------------------------------- CAD: the printed parts (in a worker, so the page stays responsive)
+const cad = new Worker(new URL('./cad.worker.js', import.meta.url), { type: 'module' }), waiting = new Map();
+let cadId = 0, exporting = false;
+cad.onmessage = ({ data }) => {
+  const w = waiting.get(data.id);
+  if (!w) return;
+  if (data.progress) { w.onProgress?.(data.progress); return; }
+  waiting.delete(data.id);
+  data.error ? w.reject(new Error(data.error)) : w.resolve(data);
+};
+cad.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error('CAD library did not load (run npm install in coil-designer) ' + (e.message || ''))); waiting.clear(); };
+const cadRun = (op, parts, onProgress) => new Promise((resolve, reject) => { waiting.set(++cadId, { resolve, reject, onProgress }); cad.postMessage({ id: cadId, op, parts }); });
+function exportInfo() {
+  const n = settings.bobbins.length, specs = seq?.bobbins.map((b) => b.spec) || [];
+  if (!seq?.parts.length) return 'Fix the errors above to export.';
+  const bolts = Object.entries(specs.reduce((t, s) => ({ ...t, [s.boltMm]: (t[s.boltMm] || 0) + 4 }), {})).map(([l, c]) => `${c}× M3×${l}`);
+  return `${seq.parts.length} STEP files, numbered from the motor end. Hardware: ${bolts.join(', ')} socket head bolts and ${4 * n} M3 nuts. Mount every groove facing the wire feed.`;
+}
+$('export').onclick = async () => {
+  const parts = seq.parts, b = $('export');
+  exporting = true; buttons(); $('exportInfo').textContent = 'Loading the CAD library…';
+  try {
+    const { zip } = await cadRun('zip', parts, (p) => { $('exportInfo').textContent = `Making STEP files… ${Math.round(p * 100)} %`; });
+    download('bobbins.zip', zip);
+    $('exportInfo').textContent = exportInfo();
+  } catch (e) { $('exportInfo').innerHTML = ''; $('exportInfo').textContent = 'Export failed: ' + e.message; }
+  finally { exporting = false; buttons(); }
+};
 function download(name, data) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 $('dljson').onclick = () => download('coils.json', JSON.stringify({ settings, steps: seq.steps }, null, 1));
 $('dlh').onclick = () => download('coil_design.h', sequenceHeader(seq.steps));
@@ -141,7 +172,7 @@ const AXIS = { y: 4, z: -65 };                                    // spindle rod
 const NEAR_X = 54.5;                                              // carriage position of the near switch in the default wiring
 const SPINDLE = ['Rigid-Shaft-Coupler_19', 'Shaft-Coupler-Bearing-Piece_20', 'Bearing-Shaft-End_21', 'Hardened-Steel-Rod-Coupler_22', 'Rigid-Shaft-Coupler (1)_23', '8mm-Steel-Rod_24', 'Shaft-Collar (1)_25', 'Steel-Rod-Bearing-Spacer_26', 'Shaft-Collar_27'];
 const sanitize = THREE.PropertyBinding.sanitizeNodeName.bind(THREE.PropertyBinding);
-let carriage = null, screw = null, spindle = [], feedX = 90, clearance = 0;
+let carriage = null, screw = null, spindle = [], feedX = 90, rodMesh = null;
 const std = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: .6, metalness: .2, ...extra });
 
 // wire feed stand-in: a post + arm on the carriage ending in an eyelet, fed from a spool that rides along
@@ -156,30 +187,28 @@ box(4, 4, 34, 0, 30, 22, green);
 const wireMat = new THREE.LineBasicMaterial({ color: 0xffb35c });
 const lead = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), wireMat); lead.frustumCulled = false; scene.add(lead);
 
-let shown = [];                                                  // bobbins fitted to the model
-function removeBobbins() { for (const b of shown) { scene.remove(b.group); b.group.traverse((o) => o.geometry?.dispose()); } shown = []; }
-/** Adds one bobbin (design + struct as sent) at startMm from the home feed position. phase: spindle angle (deg) when its winding starts. */
-function addBobbin(d, c, startMm, phase) {
+let shown = [];                                                  // bobbins fitted to the model, each with its spacer
+function removeBobbins() { for (const { group } of shown) { scene.remove(group); group.traverse((o) => o.geometry?.dispose()); } shown = []; }
+function cadMesh(m, color) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(m.vertices, 3)); g.setIndex(m.triangles);
+  const flat = g.toNonIndexed(); g.dispose(); flat.computeVertexNormals();
+  return new THREE.Mesh(flat, std(color, { side: THREE.DoubleSide }));
+}
+const COLORS = [[0xf09a52, 0xc96f2e], [0x6fb4ff, 0x3d7fcf], [0x7fd08a, 0x4ea35a]];
+/** Adds one bobbin's winding (design + struct as sent) at startMm from the home feed position. phase: spindle angle (deg) when its winding
+ *  starts; turn: how the bobbin is mounted, so that its groove faces the wire feed then. */
+function addBobbin(d, c, startMm, phase, turn) {
   const wire = c.wire_diameter_um / 1000, length = c.turns_per_layer * wire;
   const group = new THREE.Group(); group.position.set(feedX + startMm, AXIS.y, AXIS.z);
-  const solid = (h, x0, x1, color) => {                           // extrude the outline (in the y-z plane) from x0 to x1
-    const shape = new THREE.Shape(outline(d, h, 120).map(([u, v]) => new THREE.Vector2(u, v)));
-    shape.holes.push(new THREE.Path().absarc(0, 0, 3.98, 0, 2 * Math.PI, true));
-    const g = new THREE.ExtrudeGeometry(shape, { depth: x1 - x0, bevelEnabled: false });
-    g.applyMatrix4(new THREE.Matrix4().set(0, 0, 1, x0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1));   // (u, v, w) -> (x = w, y = u, z = v)
-    group.add(new THREE.Mesh(g, std(color)));
-  };
-  solid(0, 0, length, 0x8c99a8);
-  const flange = Math.max(1.5, c.layer_count * wire + 1);
-  solid(flange, -1.5, 0, 0xaeb9c6); solid(flange, length, length + 1.5, 0xaeb9c6);
   // wire: one tube along every turn of every layer, in the bobbin's frame
   const per = Math.max(12, Math.min(48, Math.floor(40000 / (c.turns_per_layer * c.layer_count)))), sign = c.spindle_dir ? 1 : -1, pts = [];
+  const cos = Math.cos(turn), sin = Math.sin(turn);
   for (let l = 0; l < c.layer_count; l++) {
-    const ring = outline(d, wire * (l + 0.5), 360);
+    const ring = outline(d, wire * (l + 0.5), 360).map(([u, v]) => [u * cos - v * sin, u * sin + v * cos]);
     for (let i = 0; i < c.turns_per_layer * per; i++) {
-      const turn = i / per, total = l * c.turns_per_layer + turn;
+      const turns = i / per, total = l * c.turns_per_layer + turns;
       const contact = contactPoint(ring, phase * Math.PI / 180 + sign * total * 2 * Math.PI);   // where the wire meets the bobbin then
-      const x = l % 2 ? length - wire / 2 - turn * wire : wire / 2 + turn * wire;
+      const x = l % 2 ? length - wire / 2 - turns * wire : wire / 2 + turns * wire;
       pts.push(new THREE.Vector3(Math.max(0, Math.min(length, x)), contact[0], contact[1]));
     }
   }
@@ -189,12 +218,38 @@ function addBobbin(d, c, startMm, phase) {
   const mesh = new THREE.Mesh(tube, std(0xd9822b, { metalness: .6, roughness: .35 })); mesh.frustumCulled = false; group.add(mesh);
   mesh.geometry.setDrawRange(0, 0);
   scene.add(group);
-  shown.push({ group, mesh, turns: c.turns_per_layer * c.layer_count, c, d, wire, length });
+  shown.push({ group, mesh, turns: c.turns_per_layer * c.layer_count, c, d, wire, length, turn });
+}
+/** The printed pieces and their hardware arrive from the CAD worker a moment after the windings. */
+async function addParts(mine, turn) {
+  const list = mine.parts, groups = shown.slice();
+  let meshes;
+  try { ({ meshes } = await mine.meshes); } catch (e) { $('hud').textContent = e.message; return; }
+  if (job !== mine || shown[0] !== groups[0]) return;              // another run has started since
+  list.forEach((p, i) => {
+    const b = mine.bobbins[p.index], holder = new THREE.Group(), mesh = cadMesh(meshes[i], p.kind === 'spacer' ? 0xc9d1d9 : COLORS[p.index % 3][p.half === 'top' ? 0 : 1]);
+    holder.rotation.x = turn; holder.add(mesh);
+    if (p.kind === 'spacer') {
+      holder.position.set(b.spec.lengthMm + END + p.spec.lengthMm / 2, 0, 0);
+    } else {
+      holder.position.set(b.spec.lengthMm / 2, 0, 0);
+      const x = (p.side === 'left' ? -1 : 1) * (b.spec.lengthMm / 2 + FLANGE + CLAMP / 2), top = p.half === 'top', metal = std(0x8d99a8, { metalness: .7 });
+      for (const z of [-b.spec.boltZ, b.spec.boltZ]) {             // bolt heads on the top flats, nuts under the bottom ones
+        const h = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.75, top ? 3 : 2.4, top ? 20 : 6), metal);
+        h.position.set(x, top ? b.spec.seat + 1.5 : -b.spec.seat - 1.2, z); holder.add(h);
+      }
+    }
+    groups[p.index].group.add(holder);
+  });
 }
 function fitBobbins() {
   removeBobbins();
   let phase = job.a0;
-  job.bobbins.forEach((b) => { addBobbin(b.design, b.coil, b.startMm, phase); phase += (b.coil.spindle_dir ? 1 : -1) * b.coil.turns_per_layer * b.coil.layer_count * 360; });
+  // every winding is a whole number of turns, so one mounting angle puts all grooves toward the wire feed between windings
+  const a = phase * Math.PI / 180, dy = EYE.y - AXIS.y, dz = EYE.z - AXIS.z;
+  const turn = Math.atan2(-dy * Math.sin(a) + dz * Math.cos(a), dy * Math.cos(a) + dz * Math.sin(a));
+  job.bobbins.forEach((b) => { addBobbin(b.design, b.coil, b.startMm, phase, turn); phase += (b.coil.spindle_dir ? 1 : -1) * b.coil.turns_per_layer * b.coil.layer_count * 360; });
+  addParts(job, turn);
 }
 /** Point of the outline (in bobbin coordinates) that faces the eyelet when the bobbin has turned by `angle`. */
 function contactPoint(ring, angle) {
@@ -212,8 +267,7 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
   gltf.scene.updateMatrixWorld(true);
   const cb = new THREE.Box3().setFromObject(carriage);
   feedX = (cb.min.x + cb.max.x) / 2 - carriage.position.x + NEAR_X;      // feed position when the carriage is at home
-  const frame = new THREE.Box3().setFromObject(get('2020-Extrusion_1'));
-  if (frame.min.z < AXIS.z && frame.max.z > AXIS.z) clearance = AXIS.y - frame.max.y;
+  rodMesh = get('8mm-Steel-Rod_24');
   $('hud').textContent = 'Model ready'; rebuild();
 }, undefined, (e) => { $('hud').textContent = 'Model failed to load: ' + e.message; });
 
@@ -250,8 +304,10 @@ function fail(msg) { job.live = false; job.waiting = false; $('result').insertAd
 $('run').onclick = () => {
   if (!seq?.steps.length) return;
   $('result').textContent = '';
-  const bobbins = seq.bobbins.map((b, i) => ({ design: structuredClone(settings.bobbins[i]), coil: seq.steps.find((s) => s.type === 'wind' && s.index === i).coil, startMm: b.startMm }));
-  job = { steps: structuredClone(seq.steps), i: 0, bobbins, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
+  const bobbins = seq.bobbins.map((b, i) => ({ design: structuredClone(settings.bobbins[i]), coil: seq.steps.find((s) => s.type === 'wind' && s.index === i).coil, startMm: b.startMm, spec: b.spec }));
+  const parts = structuredClone(seq.parts), meshes = cadRun('mesh', parts);   // built while the firmware boots
+  meshes.catch(() => {});
+  job = { steps: structuredClone(seq.steps), i: 0, bobbins, parts, meshes, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
   removeBobbins(); play.t = 0; play.playing = false;
   send(); buttons();
 };
@@ -352,7 +408,7 @@ function frame(now) {
     if (winding) {
       const layer = Math.min(winding.c.layer_count - 1, Math.floor(turnsNow / winding.c.turns_per_layer));
       hud.push(`turns ${turnsNow.toFixed(2)} / ${winding.turns}`, `layer ${layer + 1} / ${winding.c.layer_count}`);
-      const p = contactPoint(outline(winding.d, winding.wire * (layer + .5), 180), rad);
+      const p = contactPoint(outline(winding.d, winding.wire * (layer + .5), 180).map(([u, v]) => [u * Math.cos(winding.turn) - v * Math.sin(winding.turn), u * Math.sin(winding.turn) + v * Math.cos(winding.turn)]), rad);
       end.set(Math.max(winding.group.position.x, Math.min(winding.group.position.x + winding.length, fx)),
         AXIS.y + p[0] * Math.cos(rad) - p[1] * Math.sin(rad), AXIS.z + p[0] * Math.sin(rad) + p[1] * Math.cos(rad));
     }

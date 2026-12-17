@@ -56,19 +56,20 @@ function run(design) {
 run({ shape: 'circle', radiusMm: 12, awg: 24, lengthMm: 10, layers: 3, velocityMmS: 300 });
 run({ shape: 'polygon', sides: 4, insetMm: 10, filletMm: 2, awg: 18, lengthMm: 12, layers: 2, velocityMmS: 300 });   // thick wire: carriage faster than one step per spindle step
 run({ shape: 'polygon', sides: 3, insetMm: 8, filletMm: 1, awg: 32, lengthMm: 4, layers: 4, spindleDir: 0, velocityMmS: 200 });
-// the bobbin may be as small as the 8 mm shaft, not smaller
-for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ shape: 'polygon', insetMm: 4, filletMm: 1 }, true], [{ shape: 'polygon', insetMm: 3.9, filletMm: 1 }, false]]) {
+// wall: none (wound on the 8 mm rod, round only) or at least 1 mm
+for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ radiusMm: 4.5 }, false], [{ radiusMm: 5 }, true], [{ shape: 'polygon', insetMm: 5, filletMm: 1 }, true], [{ shape: 'polygon', insetMm: 4, filletMm: 1 }, false]]) {
   const b = buildCoil({ ...DEFAULT_DESIGN, ...d }, machine, sCurveSteps);
   assert.equal(b.errors.some((e) => /radius must be/.test(e)), !ok, JSON.stringify(d) + ' ' + b.errors);
 }
 // three bobbins: coil, move, coil, move, coil in one firmware session
 {
   const { buildSequence } = await import('./web/coil.js'), { buildMoveFrame, validateMove } = await import(path.join(sim, 'web/scurve.js'));
-  const bobbins = [{ ...DEFAULT_DESIGN, radiusMm: 8, awg: 24, lengthMm: 8, layers: 2, velocityMmS: 200 },
+  const bobbins = [{ ...DEFAULT_DESIGN, radiusMm: 8, awg: 24, lengthMm: 8, layers: 3, velocityMmS: 200 },
     { ...DEFAULT_DESIGN, shape: 'polygon', sides: 4, insetMm: 7, filletMm: 1, awg: 26, lengthMm: 6, layers: 1, velocityMmS: 200, spindleDir: 0 },
-    { ...DEFAULT_DESIGN, radiusMm: 10, awg: 28, lengthMm: 5, layers: 3, velocityMmS: 200 }];
-  const q = buildSequence(bobbins, { offsetMm: 10, gapMm: 5 }, machine, sCurveSteps);
-  assert.deepEqual(q.errors, []); assert.deepEqual(q.steps.map((s) => s.type), ['wind', 'move', 'wind', 'move', 'wind']);
+    { ...DEFAULT_DESIGN, radiusMm: 10, awg: 28, lengthMm: 5, layers: 2, velocityMmS: 200 }];
+  const q = buildSequence(bobbins, { offsetMm: 10, spacerMm: 5 }, machine, sCurveSteps);
+  assert.deepEqual(q.errors, []);
+  assert.equal(q.parts.length, 14); assert.equal(q.parts[0].file, '01_bobbin-1_left_top.step'); assert.equal(q.parts[4].file, '05_spacer-1-2.step'); assert.deepEqual(q.steps.map((s) => s.type), ['wind', 'move', 'wind', 'move', 'wind']);
   assert.ok(q.steps.filter((s) => s.type === 'wind').every((s, i) => (i === 0) === (s.coil.start_offset_steps > 0)));
   for (const s of q.steps) assert.equal(s.coil ? validateCoil(s.coil, 2048) : validateMove(s.move, 2048), null);
   const d = deriveFirmware(DEFAULT_CONFIG), home = buildHomeFrame(buildHome({ homeSps: 3000, backoffMm: 3, maxHomeMm: 450 }, d.defs));
@@ -84,11 +85,15 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ s
   assert.deepEqual(m.failures, []);
   const [a, b, c] = q.bobbins, turns = (x) => x.coil.turns_per_layer * x.coil.layer_count;
   assert.ok(Math.abs(m.spindleDeg / 360 - (turns(a) - turns(b) + turns(c))) < 1e-6, 'net spindle turns');
-  assert.ok(Math.abs(m.carriageMm - (54.5 + c.startMm + c.stats.travelMm)) < 0.05, `carriage ended at ${m.carriageMm}`);
-  assert.ok(Math.abs(b.startMm - (a.startMm + a.stats.travelMm + 5)) < 1e-9);
+  assert.ok(Math.abs(m.carriageMm - (54.5 + c.startMm)) < 0.05, `carriage ended at ${m.carriageMm}`);
+  assert.ok(Math.abs(b.startMm - (a.startMm + 8 + 2 * 9.5 + 5)) < 1e-9);   // winding length + two clamped ends + spacer
   assert.match(sequenceHeader(q.steps), /move_to_coil_2[\s\S]*coil_3/);
-  assert.match(buildSequence(bobbins, { offsetMm: 10, gapMm: 2 }, machine, sCurveSteps).errors.join(), /gap/);
-  assert.match(buildSequence(Array(8).fill({ ...DEFAULT_DESIGN, lengthMm: 30 }), {}, machine, sCurveSteps).errors.join(), /cannot reach/);
+  const errors = (list, j = {}) => buildSequence(list, j, machine, sCurveSteps).errors.join();
+  assert.match(errors(bobbins, { spacerMm: 1 }), /spacer/);
+  assert.match(errors([{ ...bobbins[0], layers: 2 }, bobbins[1]]), /odd number of layers/);
+  assert.match(errors([{ ...DEFAULT_DESIGN, radiusMm: 40 }]), /too big to turn/);
+  assert.deepEqual(buildSequence([{ ...DEFAULT_DESIGN, radiusMm: 40 }], {}, machine, sCurveSteps).parts, []);
+  assert.match(errors(Array(5).fill(DEFAULT_DESIGN)), /cannot reach|does not fit/);
   console.log(`sequence ok: 3 bobbins, carriage ended at ${m.carriageMm.toFixed(3)} mm`);
 }
 // force estimate against textbook results

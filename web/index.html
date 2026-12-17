@@ -33,7 +33,9 @@
   <button id="add">+ new</button><button id="copy">copy</button><button id="del">remove</button>
   <svg id="shaft" viewBox="0 0 145 40" height="90"></svg>
   <label>Start offset from home (mm) <input id="offsetMm" type="number" step="1"></label>
-  <label>Gap between bobbins (mm) <input id="gapMm" type="number" step="1" min="3"></label>
+  <label>Spacer between bobbins (mm) <input id="spacerMm" type="number" step="1" min="2"></label>
+  <label>Spindle rod diameter (mm) <input id="rodMm" type="number" step="0.5" min="4" max="12"></label>
+  <label>Largest radius that can turn (mm) <input id="maxRadiusMm" type="number" step="1"></label>
   <details><summary>Carriage move between bobbins</summary>
     <label>Speed (mm/s) <input id="moveMmS" type="number"></label>
     <label>Jerk (mm/s³) <input id="moveJerk" type="number"></label>
@@ -42,9 +44,9 @@
   </details>
   <h2 id="btitle">Bobbin</h2>
   <label>Shape <select id="shape"><option value="circle">circle</option><option value="polygon">polygon</option></select></label>
-  <label class="circle">Radius (mm) <input id="radiusMm" type="number" step="0.5" min="4"></label>
+  <label class="circle">Radius (mm) <input id="radiusMm" type="number" step="0.5" min="2"></label>
   <label class="polygon">Sides <input id="sides" type="number" min="3" max="24"></label>
-  <label class="polygon">Inset radius (mm) <input id="insetMm" type="number" step="0.5" min="4"></label>
+  <label class="polygon">Inset radius (mm) <input id="insetMm" type="number" step="0.5" min="3"></label>
   <label class="polygon">Corner fillet (mm) <input id="filletMm" type="number" step="0.5" min="0"></label>
   <svg id="section" viewBox="-30 -30 60 60" height="260"></svg>
   <div class="hint">Cross-section. Drag the blue dot to size the bobbin, the orange dot to set the fillet.</div>
@@ -101,6 +103,9 @@
   <h2>Coil</h2>
   <div id="stats"></div>
   <div id="msg"></div>
+  <h2>Print the bobbins</h2>
+  <button id="export" disabled>Export bobbins (STEP, zip)</button>
+  <div id="exportInfo" class="hint"></div>
   <h2>Simulation</h2>
   <label>Run <select id="runMode" style="width:190px"><option value="all">all bobbins</option><option value="step">one at a time</option></select></label>
   <button id="run" class="go" disabled>▶ Wind it</button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop">■ End session</button>

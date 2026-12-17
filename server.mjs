@@ -24,7 +24,9 @@ if (!process.env.SIM_URL) {
 
 // only these simulator endpoints are reachable through the designer
 const PROXY = { '/api/status': 'GET', '/api/timeline': 'GET', '/api/machine': 'GET', '/api/wind': 'POST', '/api/move': 'POST', '/api/stop': 'POST' };
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
+const VENDOR = { '/vendor/replicad/': 'replicad/dist', '/vendor/opencascade/': 'replicad-opencascadejs/dist' };      // the CAD kernel
+if (!fs.existsSync(path.join(here, 'node_modules', 'replicad'))) console.warn('CAD library missing: run `npm install` here, or the 3D bobbins and STEP export will not work');
+const types = { '.wasm': 'application/wasm', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
 const MAX_BODY = 2e6;
 
 function serveFile(res, root, rel) {
@@ -49,6 +51,8 @@ http.createServer((req, res) => {
     return;
   }
   let rel; try { rel = decodeURIComponent(u.pathname); } catch { res.writeHead(400).end(); return; }
-  if (rel.startsWith('/sim/')) serveFile(res, path.join(simDir, 'web'), rel.slice(5));      // the simulator's model, three.js, scurve.js
+  const lib = Object.keys(VENDOR).find((p) => rel.startsWith(p));
+  if (lib) serveFile(res, path.join(here, 'node_modules', VENDOR[lib]), rel.slice(lib.length));
+  else if (rel.startsWith('/sim/')) serveFile(res, path.join(simDir, 'web'), rel.slice(5));      // the simulator's model, three.js, scurve.js
   else serveFile(res, path.join(here, 'web'), rel === '/' ? 'index.html' : rel);
 }).listen(port, host, () => console.log(`coil designer: http://127.0.0.1:${port}/  (listening on ${host}); simulator ${simUrl}`));

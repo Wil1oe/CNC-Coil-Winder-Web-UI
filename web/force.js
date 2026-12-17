@@ -1,6 +1,6 @@
 // Rough magnetic estimate for one bobbin, treated as axisymmetric: every turn is a circular current loop (exact field through
 // elliptic integrals). Iron and magnets are represented by equivalent surface currents. SI units; z is the coil axis, 0 at mid-coil.
-import { perimeterMm, awgDiameterMm, insulatedDiameterMm } from './coil.js';
+import { perimeterMm, awgDiameterMm, insulatedDiameterMm, END } from './coil.js';
 
 export const MU0 = 4e-7 * Math.PI, RHO_CU = 1.72e-8, ALPHA_CU = 0.00393;
 export const DEFAULT_FORCE = {
@@ -9,7 +9,7 @@ export const DEFAULT_FORCE = {
   boreMm: 4, pieceRadiusMm: 3.8, pieceLengthMm: 25, plateRadiusMm: 20, plateThickMm: 4, br: 1.32, polarity: 1,
   distanceMm: 2,                                                                    // bobbin end face -> near end of the piece (< 0: inside)
 };
-export const FLANGE_MM = 1.5;
+export const FLANGE_MM = END;                     // the bobbin's face is the outside of its clamp
 
 /** Complete elliptic integrals K(m), E(m), m = k^2, by the arithmetic-geometric mean. */
 export function ellip(m) {
