@@ -37,7 +37,12 @@ export const MIN_BRIDGE_MM = 2.5;                                  // plastic le
  *  coupler, the far limit switch allows 132.8 mm of travel, and a 33 mm radius clears the bench. */
 export const ROD_LENGTH_MM = 192.5, HOME_FROM_COUPLER_MM = 28.3, REACH_MM = 132.8, MAX_RADIUS_MM = 33;
 /** Furthest a bobbin may reach, measured from the home feed position (1 mm short of the far collar). */
-export const rodEndMm = (rodLengthMm) => rodLengthMm - HOME_FROM_COUPLER_MM - 1;
+export const rodEndMm = (rodLengthMm, railStartMm = RAIL_START_MM) => rodLengthMm - homeFromCouplerMm(railStartMm) - 1;
+/** The linear rail (model values). Moving it moves the limit switches, so home and every winding shift along the spindle by as much. */
+export const RAIL_START_MM = 73.1, RAIL_LENGTH_MM = 250, EXTRUSION_MM = 400;
+export const homeFromCouplerMm = (railStartMm) => HOME_FROM_COUPLER_MM + railStartMm - RAIL_START_MM;
+/** Longest reach a rail allows: at the far switch the carriage block is still on it. */
+export const maxReachMm = (railLengthMm) => Math.round((railLengthMm - 97.4) * 10) / 10;
 const BOLT_LENGTHS = [12, 14, 16, 18, 20, 25, 30, 35, 40];
 
 /** design + rod diameter + insulated wire diameter -> the dimensions of one printed bobbin (mm). */
@@ -124,7 +129,7 @@ export function buildCoil(design, machine, sCurveSteps, rodMm = 8) {
     rpmFirst: stepsPerSec(0) / spr * 60, rpmLast: stepsPerSec(d.layers - 1) / spr * 60, accelSteps: up.accel.length, decelSteps: down.decel.length, effectiveRadiusMm: radiusUm / 1000 } };
 }
 
-export const DEFAULT_JOB = { offsetMm: 10, spacerMm: 6, rodMm: 8, rodLengthMm: ROD_LENGTH_MM, reachMm: REACH_MM, maxRadiusMm: MAX_RADIUS_MM, runMode: 'all', moveMmS: 10, moveJerk: 2000, moveAccMax: 100, moveAcc0: 10 };
+export const DEFAULT_JOB = { offsetMm: 10, spacerMm: 6, rodMm: 8, rodLengthMm: ROD_LENGTH_MM, reachMm: REACH_MM, railStartMm: RAIL_START_MM, railLengthMm: RAIL_LENGTH_MM, maxRadiusMm: MAX_RADIUS_MM, runMode: 'all', moveMmS: 10, moveJerk: 2000, moveAccMax: 100, moveAcc0: 10 };
 export const MAX_BOBBINS = 20;
 
 /** Winding length of a design as laid down: whole turns only. */
@@ -135,7 +140,7 @@ const nextStart = (bobbins, j) => bobbins.reduce((x, b) => x + ({ ...DEFAULT_DES
 export function roomFor(bobbins, job, design) {
   const j = { ...DEFAULT_JOB, ...job }, d = { ...DEFAULT_DESIGN, ...design };
   let start = nextStart(bobbins, j), n = 0;
-  while (bobbins.length + n < MAX_BOBBINS && start + travelMm(d) <= j.reachMm + 1e-6 && start + d.lengthMm + END <= rodEndMm(j.rodLengthMm) + 1e-6) { n++; start += d.lengthMm + 2 * END + j.spacerMm; }
+  while (bobbins.length + n < MAX_BOBBINS && start + travelMm(d) <= Math.min(j.reachMm, maxReachMm(j.railLengthMm)) + 1e-6 && start + d.lengthMm + END <= rodEndMm(j.rodLengthMm, j.railStartMm) + 1e-6) { n++; start += d.lengthMm + 2 * END + j.spacerMm; }
   return n;
 }
 /** The longest winding (whole mm, up to the default) a new bobbin can have after `bobbins`; 0 if not even the shortest fits. */
@@ -155,10 +160,13 @@ export function buildSequence(bobbins, job, machine, sCurveSteps) {
   if (!(j.maxRadiusMm > 0)) errors.push('maximum radius must be above 0');
   if (!(j.rodLengthMm >= 60 && j.rodLengthMm <= 600)) errors.push('rod length must be 60 to 600 mm');
   if (!(j.reachMm >= 50 && j.reachMm <= 400)) errors.push('carriage reach must be 50 to 400 mm');
+  if (!(j.railStartMm >= 0 && j.railLengthMm >= 150 && j.railStartMm + j.railLengthMm <= EXTRUSION_MM)) errors.push(`the rail must be at least 150 mm long and lie on the ${EXTRUSION_MM} mm extrusion`);
+  else if (j.reachMm > maxReachMm(j.railLengthMm)) errors.push(`carriage reach ${j.reachMm} mm would run the carriage off a ${j.railLengthMm} mm rail: at most ${maxReachMm(j.railLengthMm)} mm`);
+  else if (j.offsetMm - END + homeFromCouplerMm(j.railStartMm) < 1) errors.push('the first bobbin would sit in the spindle coupler: increase the start offset or move the rail away from the motors');
   if (bobbins.length > 1 && !(j.spacerMm >= MIN_SPACER_MM && j.spacerMm <= 100)) errors.push(`the spacer length must be ${MIN_SPACER_MM} to 100 mm`);
   if (bobbins.length > 1 && !(j.moveMmS > 0 && j.moveJerk > 0 && j.moveAccMax > 0 && j.moveAcc0 >= 0)) errors.push('carriage move speed, jerk and acceleration must be above 0');
   if (errors.length) return { errors, warnings, bobbins: out, steps, parts: [] };
-  const spmm = machine.carriage_steps_per_mm, rodEnd = rodEndMm(j.rodLengthMm);
+  const spmm = machine.carriage_steps_per_mm, rodEnd = rodEndMm(j.rodLengthMm, j.railStartMm);
   machine = { ...machine, homed_steps: Math.round(j.reachMm * spmm) };   // the far switch is put where the reach says
   let startMm = j.offsetMm, pos = 0;                            // pos: carriage steps from home
   bobbins.forEach((design, index) => {

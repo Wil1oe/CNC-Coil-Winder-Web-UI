@@ -103,13 +103,21 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
   assert.equal(roomFor([], {}, d), 2);                                   // two 30 mm coils in 132.8 mm of reach
   assert.equal(roomFor([d, d], {}, d), 0);
   assert.ok(newLengthMm([d, d], {}) < 30);
-  assert.equal(roomFor([], { reachMm: 250, rodLengthMm: 330 }, d), 4);   // longer machine, more coils
-  assert.equal(roomFor([], { reachMm: 250, rodLengthMm: 120 }, d), 1);   // the rod is then the limit
-  for (const job of [{}, { reachMm: 250, rodLengthMm: 330 }, { reachMm: 300, rodLengthMm: 150, spacerMm: 2 }]) {   // the cap agrees with the full check
+  assert.equal(roomFor([], { reachMm: 220, rodLengthMm: 330, railLengthMm: 320 }, d), 4);   // longer machine, more coils
+  assert.equal(roomFor([], { reachMm: 220, rodLengthMm: 120, railLengthMm: 320 }, d), 1);   // the rod is then the limit
+  for (const job of [{}, { reachMm: 220, rodLengthMm: 330, railLengthMm: 320 }, { reachMm: 220, rodLengthMm: 150, spacerMm: 2, railLengthMm: 320 }]) {   // the cap agrees with the full check
     const n = roomFor([], job, d);
     assert.deepEqual(buildSequence(Array(n).fill(d), job, machine, sCurveSteps).errors, [], JSON.stringify(job));
     assert.match(buildSequence(Array(n + 1).fill(d), job, machine, sCurveSteps).errors.join(), /cannot reach|does not fit/, JSON.stringify(job));
   }
+  // the rail: its position shifts the windings along the spindle, its length limits the reach
+  const errors = (j, list = [d]) => buildSequence(list, j, machine, sCurveSteps).errors.join();
+  assert.match(errors({ reachMm: 165 }), /off a 250 mm rail/);
+  assert.equal(errors({ reachMm: 165, railLengthMm: 300 }), '');
+  assert.match(errors({ railStartMm: 160 }), /extrusion/);
+  assert.match(errors({ railStartMm: 40 }), /coupler/);
+  assert.equal(roomFor([], { railStartMm: 140, rodLengthMm: 150 }, d), 1);   // rail further out: less rod left beyond home
+  assert.equal(roomFor([], { rodLengthMm: 150 }, d), 2);
   assert.ok(bobbinSpec({ ...d, radiusMm: 4 }, 8, 0.45).grooveFloor >= 4.1 + 2.5, 'narrow clamps keep 2.5 mm under the groove');
   console.log('cap ok');
 }

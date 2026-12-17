@@ -17,6 +17,9 @@ on a network you trust; `COIL_TOKEN` protects run and stop.
 * Start offset from home, wire speed, spindle direction, S-curve limits.
 * The machine: spindle rod diameter (4 to 12 mm), clear rod length (coupler to far collar, 192.5 mm in the model), carriage reach
   from home (132.8 mm in the model; the simulated far limit switch moves to match) and the largest radius that can turn (33 mm).
+* The linear rail: its distance from the motor end of the 2020 extrusion (73.1 mm in the model) and its length (250 mm). The limit
+  switches and home move with the rail while the spindle stays, so windings shift along the spindle. Reach is limited to the rail
+  length minus 97.4 mm, which keeps the carriage block on the rail.
 * **+ new** and **copy** are off when another bobbin would not fit. **+ new** shortens its coil to the space left.
 
 Turns per layer = coil length / insulated diameter, rounded down.

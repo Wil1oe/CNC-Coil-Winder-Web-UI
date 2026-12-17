@@ -4,7 +4,7 @@ import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitCont
 import { GLTFLoader } from '/sim/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { applySpindleEndShift, SPINDLE_END_PARTS, SPINDLE_END_SHIFT_MM } from '/sim/modelmods.js';
 import { sCurveSteps, buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
-import { buildSequence, sequenceHeader, outline, DEFAULT_DESIGN, DEFAULT_JOB, END, FLANGE, CLAMP, roomFor, newLengthMm, rodEndMm, ROD_LENGTH_MM, REACH_MM, HOME_FROM_COUPLER_MM } from './coil.js';
+import { buildSequence, sequenceHeader, outline, DEFAULT_DESIGN, DEFAULT_JOB, END, FLANGE, CLAMP, roomFor, newLengthMm, rodEndMm, ROD_LENGTH_MM, REACH_MM, RAIL_START_MM, RAIL_LENGTH_MM } from './coil.js';
 
 const $ = (id) => document.getElementById(id);
 const saved = JSON.parse(localStorage.coilJob || 'null') || { bobbins: [JSON.parse(localStorage.coilDesign || '{}')] };
@@ -15,7 +15,7 @@ let seq = null, built = null, status = null;                     // built: the s
 
 // ---------------------------------------------------------------- form
 const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
-const JOB = ['offsetMm', 'spacerMm', 'rodMm', 'rodLengthMm', 'reachMm', 'maxRadiusMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0', 'runMode'];
+const JOB = ['offsetMm', 'spacerMm', 'rodMm', 'rodLengthMm', 'reachMm', 'railStartMm', 'railLengthMm', 'maxRadiusMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0', 'runMode'];
 function fillForm() { for (const k of [...NUMS, 'shape']) $(k).value = design[k] ?? ''; }
 for (const k of [...NUMS, 'shape']) $(k).oninput = () => { const e = $(k); design[k] = k === 'shape' ? e.value : e.value === '' ? (k === 'insulatedMm' ? null : NaN) : +e.value; update(); };
 for (const k of JOB) { $(k).value = settings[k]; $(k).oninput = () => { const e = $(k); settings[k] = k === 'runMode' ? e.value : e.value === '' ? NaN : +e.value; update(); }; }
@@ -34,7 +34,7 @@ function drawTabs() {
 function drawShaft() {
   const g = $('shaft'); g.replaceChildren();
   const add = (tag, a) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); g.appendChild(e); return e; };
-  const reach = settings.reachMm, rodEnd = rodEndMm(settings.rodLengthMm), wide = Math.max(145, reach, rodEnd) + 6;
+  const reach = settings.reachMm, rodEnd = rodEndMm(settings.rodLengthMm, settings.railStartMm), wide = Math.max(145, reach, rodEnd) + 6;
   g.setAttribute('viewBox', `0 0 ${wide} 40`);
   add('rect', { x: 0, y: 18, width: rodEnd, height: 4, fill: '#c9d1d9' });
   add('line', { x1: reach, y1: 4, x2: reach, y2: 36, stroke: '#ff7b72', 'stroke-dasharray': '2 2', 'stroke-width': .7 });
@@ -103,7 +103,7 @@ function rebuild() {
   localStorage.coilJob = JSON.stringify(settings);
   seq = buildSequence(settings.bobbins, settings, machine, sCurveSteps);
   built = seq.bobbins[selected] || null;
-  if (!seq.errors.some((e) => /rod|reach/.test(e))) fitMachine();
+  if (!seq.errors.some((e) => /rod|reach|rail/.test(e))) fitMachine();
   drawTabs(); drawShaft(); drawSection();
   const s = built?.stats, all = seq.bobbins.filter((b) => b.stats);
   const time = all.reduce((t, b) => t + b.stats.seconds, 0);
@@ -176,8 +176,9 @@ const AXIS = { y: 4, z: -65 };                                    // spindle rod
 const NEAR_X = 54.5;                                              // carriage position of the near switch in the default wiring
 const SPINDLE = ['Rigid-Shaft-Coupler_19', 'Shaft-Coupler-Bearing-Piece_20', 'Bearing-Shaft-End_21', 'Hardened-Steel-Rod-Coupler_22', 'Rigid-Shaft-Coupler (1)_23', '8mm-Steel-Rod_24', 'Shaft-Collar (1)_25', 'Steel-Rod-Bearing-Spacer_26', 'Shaft-Collar_27'];
 const FAR_SWITCH = ['Limit-Switch-Mount_Right_17', 'Limit-Switch_Right_18', 'M3_Washer_64', 'M3x8_Bolt_65', '2020_M3_Tnut_66', 'M3_Washer_67', 'M3x8_Bolt_68', '2020_M3_Tnut_69'];
+const NEAR_SWITCH = ['Limit-Switch-Mount_15', 'Limit-Switch_16', 'M3_Washer_58', 'M3x8_Bolt_59', '2020_M3_Tnut_60', 'M3_Washer_61', 'M3x8_Bolt_62', '2020_M3_Tnut_63'];
 const sanitize = THREE.PropertyBinding.sanitizeNodeName.bind(THREE.PropertyBinding);
-let carriage = null, screw = null, spindle = [], feedX = 90, rodMesh = null, fitMachine = () => {};
+let carriage = null, screw = null, spindle = [], feedX = 90, homeX = NEAR_X, rodMesh = null, fitMachine = () => {};
 const std = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: .6, metalness: .2, ...extra });
 
 // PLACEHOLDER wire feed: see-through, outlined and labelled, so it is not mistaken for a designed part
@@ -285,11 +286,16 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
   rodMesh = get('8mm-Steel-Rod_24');
   // the model has a 192.5 mm clear rod and 132.8 mm of reach: move its far end and far switch to the numbers typed in
   const far = SPINDLE_END_PARTS.map(get).filter(Boolean), sw = FAR_SWITCH.map(get).filter(Boolean);
-  const base = new Map([...far, ...sw, rodMesh].map((o) => [o, o.position.x])), rodScale = rodMesh.scale.x;
+  const near = NEAR_SWITCH.map(get).filter(Boolean), rail = get('MGN9-Guide-Rail-INACCURATE-HOLES_2'), feedAtModel = feedX;
+  const base = new Map([...far, ...sw, ...near, rodMesh].map((o) => [o, o.position.x])), rodScale = rodMesh.scale.x;
   fitMachine = () => {
     const dl = (settings.rodLengthMm || ROD_LENGTH_MM) - ROD_LENGTH_MM, dr = (settings.reachMm || REACH_MM) - REACH_MM;
+    const ds = (settings.railStartMm ?? RAIL_START_MM) - RAIL_START_MM, length = settings.railLengthMm || RAIL_LENGTH_MM;
     for (const o of far) o.position.x = base.get(o) + dl;
-    for (const o of sw) o.position.x = base.get(o) + dr;
+    for (const o of sw) o.position.x = base.get(o) + dr + ds;
+    for (const o of near) o.position.x = base.get(o) + ds;
+    rail.scale.x = length / RAIL_LENGTH_MM; rail.position.x = RAIL_START_MM + ds + length / 2;
+    feedX = feedAtModel + ds; homeX = NEAR_X + ds;                  // home moves with the near switch
     const whole = 250 + SPINDLE_END_SHIFT_MM;                       // the rod mesh is 250 mm long at scale 1
     rodMesh.scale.x = rodScale * (whole + dl) / whole; rodMesh.position.x = base.get(rodMesh) + dl / 2;
     rodMesh.scale.y = rodMesh.scale.z = (settings.rodMm || 8) / 8;
@@ -316,7 +322,7 @@ async function send() {
   await poll();                                                  // so the step starts at the end of what is recorded
   const before = { n: TL.t.length, t: TL.t.at(-1) ?? 0, run: runId, a: TL.a.at(-1) ?? 0 };
   const r = await api(step.type === 'wind' ? '/api/wind' : '/api/move', { method: 'POST',
-    body: JSON.stringify(step.type === 'wind' ? { coil: step.coil, continue: j.i > 0, reachMm: j.reachMm } : { move: step.move, continue: true, reachMm: j.reachMm }) });
+    body: JSON.stringify(step.type === 'wind' ? { coil: step.coil, continue: j.i > 0, ...j.machine } : { move: step.move, continue: true, ...j.machine }) });
   if (job !== j) return;
   j.sending = false;
   if (!r.ok) { fail(r.body.error); return; }
@@ -333,7 +339,7 @@ $('run').onclick = () => {
   const bobbins = seq.bobbins.map((b, i) => ({ design: structuredClone(settings.bobbins[i]), coil: seq.steps.find((s) => s.type === 'wind' && s.index === i).coil, startMm: b.startMm, spec: b.spec }));
   const parts = structuredClone(seq.parts), meshes = cadRun('mesh', parts);   // built while the firmware boots
   meshes.catch(() => {});
-  job = { steps: structuredClone(seq.steps), i: 0, bobbins, parts, meshes, reachMm: settings.reachMm, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
+  job = { steps: structuredClone(seq.steps), i: 0, bobbins, parts, meshes, machine: { reachMm: settings.reachMm, railStartMm: settings.railStartMm, railLengthMm: settings.railLengthMm }, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
   removeBobbins(); play.t = 0; play.playing = false;
   send(); buttons();
 };
@@ -403,7 +409,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   const have = job && TL.t.length > job.baseN;
-  let x = NEAR_X + 45.5, angle = 0;
+  let x = homeX + 45.5, angle = 0;
   if (have) {
     const [t0, t1] = range();
     if (play.t < t0) play.t = t0;
@@ -418,7 +424,7 @@ function frame(now) {
     carriage.position.x = x;
     screw.rotation.x = x * Math.PI * 2;
     for (const s of spindle) s.rotation.x = angle * Math.PI / 180;
-    const fx = feedX + (x - NEAR_X), rad = angle * Math.PI / 180;
+    const fx = feedX + (x - homeX), rad = angle * Math.PI / 180;
     feed.position.set(fx, 0, 0);
     const eyeW = new THREE.Vector3(fx, EYE.y, EYE.z), end = eyeW.clone();
     let winding = null, turnsNow = 0, phaseDeg = job?.a0 ?? 0, hud = [];
@@ -438,7 +444,7 @@ function frame(now) {
       end.set(Math.max(winding.group.position.x, Math.min(winding.group.position.x + winding.length, fx)),
         AXIS.y + p[0] * Math.cos(rad) - p[1] * Math.sin(rad), AXIS.z + p[0] * Math.sin(rad) + p[1] * Math.cos(rad));
     }
-    if (have) $('hud').textContent = [...hud, `carriage ${(x - NEAR_X).toFixed(2)} mm from home`, `playback ${play.speed}×`].join('\n');
+    if (have) $('hud').textContent = [...hud, `carriage ${(x - homeX).toFixed(2)} mm from home`, `playback ${play.speed}×`].join('\n');
     lead.visible = !!winding;
     lead.geometry.setFromPoints([new THREE.Vector3(fx, SPOOL.y + 9, SPOOL.z), eyeW, end]);
   }
