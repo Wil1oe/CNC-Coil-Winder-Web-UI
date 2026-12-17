@@ -96,6 +96,23 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
   assert.match(errors(Array(5).fill(DEFAULT_DESIGN)), /cannot reach|does not fit/);
   console.log(`sequence ok: 3 bobbins, carriage ended at ${m.carriageMm.toFixed(3)} mm`);
 }
+// the number of bobbins is capped by the carriage reach and the rod length
+{
+  const { buildSequence, roomFor, newLengthMm, bobbinSpec } = await import('./web/coil.js');
+  const d = { ...DEFAULT_DESIGN };
+  assert.equal(roomFor([], {}, d), 2);                                   // two 30 mm coils in 132.8 mm of reach
+  assert.equal(roomFor([d, d], {}, d), 0);
+  assert.ok(newLengthMm([d, d], {}) < 30);
+  assert.equal(roomFor([], { reachMm: 250, rodLengthMm: 330 }, d), 4);   // longer machine, more coils
+  assert.equal(roomFor([], { reachMm: 250, rodLengthMm: 120 }, d), 1);   // the rod is then the limit
+  for (const job of [{}, { reachMm: 250, rodLengthMm: 330 }, { reachMm: 300, rodLengthMm: 150, spacerMm: 2 }]) {   // the cap agrees with the full check
+    const n = roomFor([], job, d);
+    assert.deepEqual(buildSequence(Array(n).fill(d), job, machine, sCurveSteps).errors, [], JSON.stringify(job));
+    assert.match(buildSequence(Array(n + 1).fill(d), job, machine, sCurveSteps).errors.join(), /cannot reach|does not fit/, JSON.stringify(job));
+  }
+  assert.ok(bobbinSpec({ ...d, radiusMm: 4 }, 8, 0.45).grooveFloor >= 4.1 + 2.5, 'narrow clamps keep 2.5 mm under the groove');
+  console.log('cap ok');
+}
 // force estimate against textbook results
 {
   const F = await import('./web/force.js');

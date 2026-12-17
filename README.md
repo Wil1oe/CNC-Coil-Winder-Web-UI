@@ -15,7 +15,9 @@ on a network you trust; `COIL_TOKEN` protects run and stop.
   The barrel wall is at least 1 mm, or nothing: a round coil with a radius of half the rod diameter is wound on the rod.
 * Wire: AWG (insulated diameter is estimated; override it from your datasheet), coil length, layers.
 * Start offset from home, wire speed, spindle direction, S-curve limits.
-* Spindle rod diameter (4 to 12 mm) and the largest radius that can turn (33 mm clears the bench in the model).
+* The machine: spindle rod diameter (4 to 12 mm), clear rod length (coupler to far collar, 192.5 mm in the model), carriage reach
+  from home (132.8 mm in the model; the simulated far limit switch moves to match) and the largest radius that can turn (33 mm).
+* **+ new** and **copy** are off when another bobbin would not fit. **+ new** shortens its coil to the space left.
 
 Turns per layer = coil length / insulated diameter, rounded down.
 
@@ -48,6 +50,6 @@ One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART 
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.
 
 ## 3D view
-The simulator's winder model, plus the printed bobbins and spacers (added when the simulation starts) and a stand-in wire feed on the carriage.
+The simulator's winder model, plus the printed bobbins and spacers (added when the simulation starts) and a see-through placeholder for the wire feed on the carriage.
 The playback follows the pin signals the firmware produced. The simulation is slower than real time: homing alone takes
 several minutes.
