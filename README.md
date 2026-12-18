@@ -71,6 +71,7 @@ Turns per layer = coil length / insulated diameter, rounded down.
 
 ## Several bobbins
 Add or copy bobbins; each has its own shape, wire and layers. They sit along the shaft with printed spacers between them (6 mm by default, 2 mm minimum),
+and one more spacer fills the gap between the spindle coupler and the first bobbin (flat against the coupler),
 so neighbouring windings are 19 mm plus the spacer apart. Every bobbin except the last needs an odd number of layers, so that
 its wire ends on the side facing the next one.
 Exported bobbins appear on the spindle at once. **Wind it** boots the firmware and homes, then waits: attach the wire, press

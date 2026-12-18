@@ -123,9 +123,13 @@ export function bobbinSpec(d, rodMm, wireMm) {
 }
 
 /** The printed parts of a whole stack, in the order they sit on the rod from the motor end. */
-export function partList(specs, spacerMm) {
+export function partList(specs, spacerMm, leadMm = 0) {
   const parts = [];
   const add = (name, part) => parts.push({ file: `${String(parts.length + 1).padStart(2, '0')}_${name}.step`, ...part });
+  const first = specs[0];
+  if (first && leadMm >= MIN_SPACER_MM) {                          // from the spindle coupler to the first bobbin: flat against the coupler, peg into the bobbin
+    add('spacer-coupler-1', { kind: 'spacer', index: -1, lead: true, spec: { ri: first.ri, outer: first.outer, lengthMm: leadMm, seat: first.seat, grooveFloor: Math.min(first.grooveFloor, first.outer - 1), grooveHalf: first.grooveHalf, grooveFlare: first.grooveFlare, noLeftPeg: true } });
+  }
   specs.forEach((spec, i) => {
     for (const side of ['left', 'right']) for (const half of ['top', 'bottom']) add(`bobbin-${i + 1}_${side}_${half}`, { kind: 'half', index: i, side, half, spec });
     const next = specs[i + 1];
@@ -266,7 +270,7 @@ export function buildSequence(bobbins, job, machine, sCurveSteps) {
   });
   const specs = out.map((b) => b.spec);
   const built = !errors.length && specs.every(Boolean);
-  return { errors, warnings, bobbins: out, steps: errors.length ? [] : steps, parts: built ? partList(specs, j.spacerMm) : [], coils: built ? coilList(out) : [] };
+  return { errors, warnings, bobbins: out, steps: errors.length ? [] : steps, parts: built ? partList(specs, j.spacerMm, Math.round((homeFromCouplerMm(j.railStartMm) + j.offsetMm - END) * 1000) / 1000) : [], coils: built ? coilList(out) : [] };
 }
 
 /** All structs of a sequence as C initialisers, in the order they are sent. */

@@ -59,7 +59,7 @@ export function halfSolid(r, s, side, which) {
 export function spacerSolid(r, s) {
   const h = s.lengthMm / 2;
   let body = tube(r, s.outer, s.ri, -h, h).cut(groove(r, s, -h, h));
-  for (const [x0, x1] of [[h, h + PEG_LEN], [-h - PEG_LEN, -h]]) body = body.fuse(rod(r, PEG_R, x0, x1, -s.seat, 0));
+  for (const [x0, x1] of s.noLeftPeg ? [[h, h + PEG_LEN]] : [[h, h + PEG_LEN], [-h - PEG_LEN, -h]]) body = body.fuse(rod(r, PEG_R, x0, x1, -s.seat, 0));
   return body;
 }
 

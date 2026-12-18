@@ -3,7 +3,7 @@
 //
 // Methods: show(settings, sequence, batch)  batch: null, or {done, size, total} for a motor's coils wound a shaft-load at a time.
 // Events:  'view-batch' {step: 1|-1}.
-import { outline, END, homeFromCouplerMm } from './coil.js';
+import { outline, END, MIN_SPACER_MM, homeFromCouplerMm } from './coil.js';
 import { buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
 import { sequenceHeader } from './coil.js';
 import { download } from './cad.js';
@@ -105,6 +105,8 @@ class SpindleView extends HTMLElement {
     const g = add(host, 'svg', { class: 'draw', viewBox: `${x0} ${y0} ${x1 - x0} ${y1 - y0}` });
     const r = s.rodMm / 2;
     add(g, 'rect', { class: 'rod', x: coupler - 6, y: -r, width: s.rodLengthMm + 14, height: 2 * r });
+    { const b0 = bobbins[0], w = b0.startMm - END - coupler, sr = b0.spec.outer;
+      if (w >= MIN_SPACER_MM) add(g, 'rect', { class: 'spacer', x: coupler, y: -sr, width: w, height: 2 * sr }); }   // from the coupler to the first bobbin
     add(g, 'rect', { class: 'block', x: coupler - 18, y: -10, width: 18, height: 20, rx: 2 });
     add(g, 'rect', { class: 'block', x: collar, y: -7, width: 6, height: 14, rx: 1 });
     add(g, 'rect', { class: 'block', x: collar + 8, y: -13, width: 16, height: 26, rx: 2 });
@@ -131,6 +133,7 @@ class SpindleView extends HTMLElement {
       const next = bobbins[i + 1];
       if (next) dimension(g, b.startMm + b.spec.lengthMm + END, next.startMm - END, R + 9, b.spec.outer, mm(s.spacerMm));
     });
+    if (bobbins[0].startMm - END - coupler >= MIN_SPACER_MM) dimension(g, coupler, bobbins[0].startMm - END, R + 9, bobbins[0].spec.outer, `${mm(bobbins[0].startMm - END - coupler)} spacer`);
     dimension(g, 0, bobbins[0].startMm, R + 17, 6, `${mm(bobbins[0].startMm)} start`);
     dimension(g, coupler, collar, R + 27, 8, `${mm(s.rodLengthMm)} clear rod, Ø${mm(s.rodMm)}`);
   }

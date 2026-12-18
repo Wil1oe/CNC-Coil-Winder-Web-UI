@@ -196,10 +196,10 @@ async function addParts(mine, turn) {
   clearPending(wait);
   if (shownBobbins[0] !== groups[0]) return;                               // other bobbins have been fitted since
   list.forEach((p, i) => {
-    const b = mine.bobbins[p.index], holder = new THREE.Group(), mesh = cadMesh(meshes[i], p.kind === 'spacer' ? 0xc9d1d9 : COLORS[p.index % 3][p.half === 'top' ? 0 : 1]);
+    const b = mine.bobbins[Math.max(0, p.index)], holder = new THREE.Group(), mesh = cadMesh(meshes[i], p.kind === 'spacer' ? 0xc9d1d9 : COLORS[p.index % 3][p.half === 'top' ? 0 : 1]);
     holder.rotation.x = turn; holder.add(mesh);
     if (p.kind === 'spacer') {
-      holder.position.set(b.spec.lengthMm + END + p.spec.lengthMm / 2, 0, 0);
+      holder.position.set(p.lead ? -END - p.spec.lengthMm / 2 : b.spec.lengthMm + END + p.spec.lengthMm / 2, 0, 0);
     } else {
       holder.position.set(b.spec.lengthMm / 2, 0, 0);
       const x = (p.side === 'left' ? -1 : 1) * (b.spec.lengthMm / 2 + FLANGE + CLAMP / 2), top = p.half === 'top', metal = std(0x8d99a8, { metalness: .7 });
@@ -208,7 +208,7 @@ async function addParts(mine, turn) {
         h.position.set(x, top ? b.spec.seat + 1.5 : -b.spec.seat - 1.2, z); holder.add(h);
       }
     }
-    groups[p.index].group.add(holder);
+    groups[Math.max(0, p.index)].group.add(holder);
   });
 }
 function fitBobbins(j = job) {

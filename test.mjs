@@ -72,7 +72,8 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
     { ...DEFAULT_DESIGN, radiusMm: 10, awg: 28, lengthMm: 5, layers: 2, velocityMmS: 200 }];
   const q = buildSequence(bobbins, { offsetMm: 10, spacerMm: 5 }, machine, sCurveSteps);
   assert.deepEqual(q.errors, []);
-  assert.equal(q.parts.length, 14); assert.deepEqual(q.coils.map((c) => c.file), ['01_coil-1.step', '02_coil-2.step', '03_coil-3.step']); assert.ok(q.coils.every((c) => c.spec.buildMm > 0 && c.spec.widthMm > 0 && c.spec.widthMm <= c.spec.lengthMm)); assert.equal(q.parts[0].file, '01_bobbin-1_left_top.step'); assert.equal(q.parts[4].file, '05_spacer-1-2.step'); assert.deepEqual(q.steps.map((s) => s.type), ['wind', 'move', 'wind', 'move', 'wind']);
+  assert.equal(q.parts.length, 15);                               // 12 bobbin halves, 2 spacers between and one from the coupler
+  assert.equal(q.parts[0].kind, 'spacer'); assert.ok(q.parts[0].lead && Math.abs(q.parts[0].spec.lengthMm - (28.3 + 10 - 9.5)) < 1e-6 && q.parts[0].file === '01_spacer-coupler-1.step'); assert.deepEqual(q.coils.map((c) => c.file), ['01_coil-1.step', '02_coil-2.step', '03_coil-3.step']); assert.ok(q.coils.every((c) => c.spec.buildMm > 0 && c.spec.widthMm > 0 && c.spec.widthMm <= c.spec.lengthMm)); assert.equal(q.parts[1].file, '02_bobbin-1_left_top.step'); assert.equal(q.parts[5].file, '06_spacer-1-2.step'); assert.deepEqual(q.steps.map((s) => s.type), ['wind', 'move', 'wind', 'move', 'wind']);
   assert.ok(q.steps.filter((s) => s.type === 'wind').every((s, i) => (i === 0) === (s.coil.start_offset_steps > 0)));
   for (const s of q.steps) assert.equal(s.coil ? validateCoil(s.coil, 2048) : validateMove(s.move, 2048), null);
   const d = deriveFirmware(DEFAULT_CONFIG), home = buildHomeFrame(buildHome({ homeSps: 3000, backoffMm: 3, maxHomeMm: 450 }, d.defs));

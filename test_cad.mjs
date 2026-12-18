@@ -15,6 +15,12 @@ const cases = [
   ['rounded rect', { shape: 'rect', rectLengthMm: 20, rectHeightMm: 14, filletMm: 3 }, 8, 0.45], ['square rect', { shape: 'rect', rectLengthMm: 14, rectHeightMm: 14, filletMm: 0 }, 8, 0.45],
   ['24 sides', { shape: 'polygon', sides: 24, insetMm: 10, filletMm: 2 }, 8, 0.45], ['rod 4', { radiusMm: 3 }, 4, 0.45], ['rod 12', { radiusMm: 10 }, 12, 0.45], ['short', { lengthMm: 2 }, 8, 0.45],
 ];
+{ // the spacer between the coupler and the first bobbin: one piece, one peg
+  const spec = bobbinSpec(DEFAULT_DESIGN, 8, 0.45), lead = partList([spec], 6, 28.8)[0], s = partSolid(r, lead), v = r.measureVolume(s);
+  assert.ok(lead.lead && v > 0, 'lead spacer');
+  const both = r.measureVolume(partSolid(r, { ...lead, spec: { ...lead.spec, noLeftPeg: false } }));
+  assert.ok(both > v, 'the coupler end has no peg');
+}
 for (const [name, design, rod, wire] of cases) {
   const spec = bobbinSpec({ ...DEFAULT_DESIGN, ...design }, rod, wire), parts = partList([spec, spec], 2), solids = parts.map((p) => partSolid(r, p));
   for (const [i, s] of solids.entries()) {
