@@ -41,11 +41,17 @@ The Force page estimates the force between the coil and an iron or magnet piece.
 ![Setup tab](docs/tab-setup.png)
 
 **View** (without `--sim`): side and top drawings of the bobbins and coils on the spindle with their sizes, the structs, and a
-**Start** button for the real machine, which is not connected yet.
+**Verify movements** button (with a progress bar) and a **Start** button for the real machine, which is not connected yet.
+Verify steps through every coil and carriage move and says whether they will work: the carriage stays within the homed travel, each
+move lands where the next coil starts, the step periods are valid, and every coil ends with its groove at the wire feed. When the
+hardware is connected it will home it first and use that home; until then it checks against the reach set on the Setup tab.
 
 ![View tab](docs/tab-view.png)
 
-**Firmware testing** (with `--sim`): the 3D winder, the run options, the replay and the structs. This replaces View.
+**Firmware testing** (with `--sim`): the 3D winder, the run options, the replay and the structs. This replaces View. Exported bobbins
+appear on the spindle at once (blurred "loading" panels show while their parts are built), including a spacer from the spindle coupler
+to the first bobbin. **Wind it** boots the firmware and homes, then waits for **Wire attached**. A green marker on the time bar shows
+where homing ended. The run fails if a coil ends short of, or past, its groove.
 
 ![Firmware testing tab, part way through a two-bobbin wind](docs/ui.png)
 
