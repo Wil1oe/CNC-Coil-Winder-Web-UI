@@ -37,7 +37,14 @@ Buttons: **Home**, **Save home**, **Reset to home**, **Build & run**, **End sess
   saved home and restores the cap. This moves the model only: the firmware is not told, so a firmware that tracks its own position
   must not rely on it. The saved home is dropped if wiring or mechanics change (the start position is not part of that check).
 * The run is simulated as fast as the host allows (about 0.4x real time at high step rates); the player replays the recording at any speed.
+* **Rail start** and **rail length** (settings panel) describe the linear rail: its distance from the motor end of the 2020 extrusion
+  (73.1 mm in the model) and its length (250 mm). Moving the rail moves both limit switches and the start position with it, and a
+  carriage block that leaves either end of the rail counts as a crash.
 * A crash (carriage overruns a switch by more than 5 mm) or a firmware FAULT fails the run.
+
+## Winding whole coils
+The simulator also accepts one `coil_profile_t` per coil (`POST /api/wind`); see `sim/FIRMWARE_INTERFACE.md`.
+The coil designer page that builds it is a separate project (`coil-designer/`, its own repository).
 
 ## Motion structs
 Per axis the page takes a move, a direction and the S-curve settings (jerk, max accel, start accel; deceleration has its own set,

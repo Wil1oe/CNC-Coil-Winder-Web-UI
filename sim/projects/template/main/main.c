@@ -41,6 +41,11 @@ void app_main(void)
             if (span < 0) { reply(MP_F_FAULT); break; }
             rep.span_steps = (uint32_t)span;
             reply(MP_F_HOME_DONE | MP_F_READY);
+        } else if (k == 'W' || k == 'M') {
+            /* coil_profile_t from the coil designer (see motion_profile.h). TODO: sim_receive_wind() / sim_receive_move() and run them. */
+            printf("WIND / MOVE are not implemented\n");
+            reply(MP_F_FAULT);
+            break;
         } else {
             int e = sim_receive_run(&cprof, &sprof);
             if (e) { reply(MP_F_NAK | MP_F_READY | (e == MP_ERR_CRC ? MP_F_BAD_CRC : e == MP_ERR_LEN ? MP_F_BAD_LEN : MP_F_BAD_RANGE)); continue; }

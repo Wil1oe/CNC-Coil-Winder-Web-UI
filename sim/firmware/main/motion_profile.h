@@ -65,6 +65,33 @@ typedef struct {
     uint32_t max_travel_steps;      /* give up if a switch is not found within this many steps */
 } home_cmd_t;
 
+#ifndef MP_MAX_LAYERS
+#define MP_MAX_LAYERS 512
+#endif
+
+/* A whole coil (frame "CWMW"). The spindle turns continuously; the carriage is geared to it (one wire diameter per turn) and
+ * reverses after every layer. Wire speed is constant: layer n (0-based) has effective radius
+ *     r_n = radius_um + wire_diameter_um/2 + n * wire_diameter_um
+ * and the spindle cruises at omega_n = velocity_um_s / r_n. The speed changes in one step between layers (no ramp).
+ * accel[] ramps from rest to the layer-1 speed, decel[] from the last layer's speed to rest. */
+typedef struct {
+    uint32_t timer_hz;
+    uint32_t spindle_dir;            /* 1 = positive */
+    uint32_t accel_len;
+    uint32_t accel[MP_MAX];
+    uint32_t decel_len;
+    uint32_t decel[MP_MAX];
+    uint32_t velocity_um_s;          /* wire speed, um/s */
+    uint32_t radius_um;              /* bobbin radius; for a polygon the perimeter / 2 pi */
+    uint32_t wire_diameter_um;       /* insulated diameter = winding pitch */
+    uint32_t layer_count;
+    uint32_t turns_per_layer;
+    uint32_t steps_per_rev;          /* spindle */
+    uint32_t carriage_steps_per_mm;
+    uint32_t start_offset_steps;     /* carriage distance from home to the start of the coil (first layer goes away from the motors) */
+    uint32_t offset_sps;             /* carriage speed for that approach move, steps/s */
+} coil_profile_t;
+
 /* flag bits of fw_reply_t.flags */
 enum {
     MP_F_READY = 1u << 0,        /* idle, waiting for a command */

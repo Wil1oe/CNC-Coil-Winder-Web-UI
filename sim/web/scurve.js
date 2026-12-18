@@ -109,6 +109,47 @@ export function buildHomeFrame(h) {
   return out;
 }
 
+/** WIND command ("CWMW"): one coil_profile_t. `c` uses the field names of the struct (accel/decel are arrays). */
+export const COIL_FIELDS = ['velocity_um_s', 'radius_um', 'wire_diameter_um', 'layer_count', 'turns_per_layer', 'steps_per_rev', 'carriage_steps_per_mm', 'start_offset_steps', 'offset_sps'];
+export function validateCoil(c, maxLen) {
+  const u32 = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
+  if (!c || typeof c !== 'object') return 'no coil struct';
+  for (const k of ['timer_hz', 'spindle_dir', ...COIL_FIELDS]) if (!u32(c[k])) return `coil.${k} must be a uint32`;
+  for (const k of ['accel', 'decel']) if (!Array.isArray(c[k]) || c[k].length > maxLen || !c[k].every((v) => u32(v) && v > 0)) return `coil.${k} must be at most ${maxLen} positive uint32 periods`;
+  for (const k of ['velocity_um_s', 'radius_um', 'wire_diameter_um', 'layer_count', 'turns_per_layer', 'steps_per_rev', 'carriage_steps_per_mm', 'offset_sps']) if (!c[k]) return `coil.${k} must not be 0`;
+  if (c.layer_count > 512) return 'at most 512 layers';
+  if (c.turns_per_layer * c.steps_per_rev * c.layer_count > 0x7fffffff) return 'too many spindle steps';
+  if (c.accel.length + c.decel.length > c.turns_per_layer * c.steps_per_rev * c.layer_count) return 'the ramps are longer than the whole coil';
+  return null;
+}
+export function buildWindFrame(c) {
+  const words = [c.timer_hz, c.spindle_dir, c.accel.length, ...c.accel, c.decel.length, ...c.decel, ...COIL_FIELDS.map((k) => c[k])];
+  const payload = new Uint8Array(words.length * 4), dv = new DataView(payload.buffer);
+  words.forEach((w, i) => dv.setUint32(i * 4, w >>> 0, true));
+  const out = new Uint8Array(12 + payload.length), o = new DataView(out.buffer);
+  out.set([0x43, 0x57, 0x4d, 0x57]); o.setUint32(4, payload.length, true); out.set(payload, 8); o.setUint32(8 + payload.length, crc32(payload), true);
+  return out;
+}
+
+/** MOVE command ("CWMM"): a carriage_profile_t on its own (carriage move with the spindle stopped). */
+export function validateMove(m, maxLen) {
+  const u32 = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
+  if (!m || typeof m !== 'object') return 'no move struct';
+  for (const k of ['timer_hz', 'dir', 'cruise_period', 'cruise_steps']) if (!u32(m[k])) return `move.${k} must be a uint32`;
+  for (const k of ['accel', 'decel']) if (!Array.isArray(m[k]) || m[k].length > maxLen || !m[k].every((v) => u32(v) && v > 0)) return `move.${k} must be at most ${maxLen} positive uint32 periods`;
+  if (m.cruise_steps && !m.cruise_period) return 'move.cruise_period must not be 0';
+  if (m.cruise_steps > 0x0fffffff) return 'move is too long';
+  return null;
+}
+export function buildMoveFrame(m) {
+  const words = [m.timer_hz, m.dir, m.accel.length, ...m.accel, m.cruise_period, m.cruise_steps, m.decel.length, ...m.decel];
+  const payload = new Uint8Array(words.length * 4), dv = new DataView(payload.buffer);
+  words.forEach((w, i) => dv.setUint32(i * 4, w >>> 0, true));
+  const out = new Uint8Array(12 + payload.length), o = new DataView(out.buffer);
+  out.set([0x43, 0x57, 0x4d, 0x4d]); o.setUint32(4, payload.length, true); out.set(payload, 8); o.setUint32(8 + payload.length, crc32(payload), true);
+  return out;
+}
+
 export function crc32(buf) {
   let c, crc = 0xffffffff;
   for (let i = 0; i < buf.length; i++) { c = (crc ^ buf[i]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; crc = (crc >>> 8) ^ c; }

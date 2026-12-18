@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { deriveFirmware, DEFAULT_FW } from './fwconfig.js';
 import { buildMotion, DEFAULT_MOTION } from './scurve.js';
 import { applySpindleEndShift } from './modelmods.js';
-import { Machine, DEFAULT_CONFIG, ESP_LEFT, ESP_RIGHT, ESP_NOTE, DRIVER_PINS, SWITCH_PINS, gpioNum } from './model.js';
+import { Machine, DEFAULT_CONFIG, ESP_LEFT, ESP_RIGHT, ESP_NOTE, DRIVER_PINS, SWITCH_PINS, gpioNum, moveRail, RAIL_LENGTH_MM } from './model.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const $ = (id) => document.getElementById(id);
@@ -146,11 +146,20 @@ function colorWires() {
 }
 
 // ---------------------------------------------------------------- settings
-const mechFields = [['nearTripMm', 'Near switch trip (mm)'], ['spacingMm', 'Switch spacing (mm)'], ['startMm', 'Start position (mm)'], ['hardStopMarginMm', 'Crash margin (mm)'], ['stepAngleDeg', 'Step angle (°)'], ['leadMm', 'Lead screw lead (mm)']];
-const mechEl = $('mech');
+const mechFields = [['nearTripMm', 'Near switch trip (mm)'], ['spacingMm', 'Switch spacing (mm)'], ['startMm', 'Start position (mm)'], ['hardStopMarginMm', 'Crash margin (mm)'], ['stepAngleDeg', 'Step angle (°)'], ['leadMm', 'Lead screw lead (mm)'], ['railStartMm', 'Rail start from motor end (mm)'], ['railLengthMm', 'Rail length (mm)']];
+const mechEl = $('mech'), mechInputs = {};
+cfg.mech = { ...DEFAULT_CONFIG.mech, ...cfg.mech };              // settings saved before a field existed
 for (const [k, label] of mechFields) {
   const l = document.createElement('label'); l.textContent = label; const i = document.createElement('input'); i.type = 'number'; i.step = 'any'; i.value = cfg.mech[k];
-  i.onchange = () => { cfg.mech[k] = +i.value; if (k === 'startMm') { machine.carriageMm = +i.value; } apply(); }; l.appendChild(i); mechEl.appendChild(l);
+  mechInputs[k] = i;
+  i.onchange = () => {
+    if (k === 'railStartMm') {                                    // the switches and the carriage move with the rail
+      cfg.mech = moveRail(cfg.mech, +i.value);
+      for (const [n, e] of Object.entries(mechInputs)) e.value = cfg.mech[n];
+      machine.carriageMm = cfg.mech.startMm;
+    } else { cfg.mech[k] = +i.value; if (k === 'startMm') machine.carriageMm = +i.value; }
+    apply();
+  }; l.appendChild(i); mechEl.appendChild(l);
 }
 for (const [k, label] of [['carriageDirHighAway', 'Carriage: DIR=1 moves away from motors'], ['spindleDirHighPositive', 'Spindle: DIR=1 is positive rotation']]) {
   const l = document.createElement('label'); l.textContent = label; const i = document.createElement('input'); i.type = 'checkbox'; i.checked = cfg.mech[k];
@@ -209,6 +218,8 @@ new GLTFLoader().load('model.glb', (gltf) => {
 });
 // limit switches follow nearTrip/spacing (model default: carriage trips at 54.5 and 190.3)
 function positionSwitches() {
+  const rail = byName('MGN9-Guide-Rail-INACCURATE-HOLES_2'), r = cfg.mech;
+  if (rail && r.railLengthMm > 0) { rail.scale.x = r.railLengthMm / RAIL_LENGTH_MM; rail.position.x = r.railStartMm + r.railLengthMm / 2; }
   const m = cfg.mech, dl = m.nearTripMm - 54.5, dr = m.nearTripMm + m.spacingMm - 190.3;
   for (const n of LEFT_SW) { const o = byName(n); if (o && n in swBase) o.position.x = swBase[n] + dl; }
   for (const n of RIGHT_SW) { const o = byName(n); if (o && n in swBase) o.position.x = swBase[n] + dr; }

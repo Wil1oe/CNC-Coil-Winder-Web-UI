@@ -3,6 +3,8 @@
 !/tools/patches/
 # build output and run data
 build_idf/
+build_designer/
+/coil-designer/
 build_host/
 build_idf.log
 sim/runs/

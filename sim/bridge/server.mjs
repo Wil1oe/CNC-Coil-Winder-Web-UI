@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './pinbridge.mjs';
-import { DEFAULT_CONFIG } from '../web/model.js';
+import { DEFAULT_CONFIG, moveRail, EXTRUSION_MM } from '../web/model.js';
 import { createRunner, discoverFirmwares } from './runner.mjs';
+import { deriveFirmware } from '../web/fwconfig.js';
 
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
@@ -97,6 +98,30 @@ http.createServer(async (req, res) => {
     if (!authed(req, res)) return;
     let c; try { c = JSON.parse(await readBody(req)); if (!c || !Array.isArray(c.wires) || !c.mech) throw 0; } catch { json(400, { ok: false, error: 'bad config JSON' }); return; }
     const r = await runner.command(u.pathname === '/api/home' ? 'home' : u.pathname === '/api/reset-home' ? 'reset' : 'run', c); json(r.ok ? 200 : r.status, r); return;
+  }
+  if (u.pathname === '/api/machine') {                    // what a coil designer needs to build structs for the current wiring
+    const d = deriveFirmware(cfg);
+    if (d.errors.length) { json(409, { ok: false, error: d.errors.join('; ') }); return; }
+    json(200, { ok: true, timer_hz: d.defs.TIMER_HZ, mp_max: d.defs.MP_MAX, steps_per_rev: d.defs.FULL_STEPS_REV * d.defs.S_MICROSTEPS,
+      carriage_steps_per_mm: d.defs.FULL_STEPS_REV * d.defs.C_MICROSTEPS * 1000 / d.defs.LEAD_UM, homed_steps: runner.status().homed?.cap ?? null }); return;
+  }
+  if ((u.pathname === '/api/wind' || u.pathname === '/api/move') && req.method === 'POST') {       // used by the coil designer's connector; runs on the current wiring
+    if (!authed(req, res)) return;
+    const mv = u.pathname === '/api/move';
+    let b; try { b = JSON.parse(await readBody(req)); if (!(mv ? b?.move : b?.coil)) throw 0; } catch { json(400, { ok: false, error: mv ? 'expected {"move": {...}}' : 'expected {"coil": {...}}' }); return; }
+    let use = cfg;
+    const within = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi;
+    if (b.railStartMm !== undefined || b.railLengthMm !== undefined) {   // the designer's rail: the switches move with it
+      const start = b.railStartMm ?? cfg.mech.railStartMm, length = b.railLengthMm ?? cfg.mech.railLengthMm;
+      if (!(within(start, 0, EXTRUSION_MM) && within(length, 100, EXTRUSION_MM) && start + length <= EXTRUSION_MM)) { json(400, { ok: false, error: `the rail must lie on the ${EXTRUSION_MM} mm extrusion` }); return; }
+      use = { ...use, mech: { ...moveRail(use.mech, start), railLengthMm: length } };
+    }
+    if (b.reachMm !== undefined) {                        // the designer's carriage reach: put the far switch that far out
+      if (!(typeof b.reachMm === 'number' && b.reachMm >= 50 && b.reachMm <= 400)) { json(400, { ok: false, error: 'reachMm must be 50 to 400' }); return; }
+      use = { ...use, mech: { ...use.mech, spacingMm: Math.round((b.reachMm + (cfg.fw?.backoffMm ?? 3)) * 1000) / 1000 } };
+    }
+    let r; try { r = await runner.command(mv ? 'move' : 'wind', use, mv ? b.move : b.coil, !!b.continue); } catch (e) { r = { ok: false, status: 500, error: String(e.message || e) }; }
+    json(r.ok ? 200 : r.status, r); return;
   }
   if (u.pathname === '/api/save-home' && req.method === 'POST') { if (!authed(req, res)) return; const r = runner.saveHome(); json(r.ok ? 200 : r.status, r); return; }
   if (u.pathname === '/api/stop' && req.method === 'POST') { if (!authed(req, res)) return; json(200, { ok: runner.stop() }); return; }

@@ -9,6 +9,8 @@
  *     carriage: timer_hz, dir, accel_len, accel[], cruise_period, cruise_steps, decel_len, decel[]
  *     spindle : timer_hz, dir, accel_len, accel[], cruise_steps, decel_len, decel[], velocity_um_s, radius_um,
  *               wire_diameter_um, layer_count, steps_per_rev          (only the used array elements are sent)
+ *   "CWMW" | u32 len | coil_profile_t fields in order, used array elements only               (WIND)
+ *   "CWMM" | u32 len | carriage_profile_t fields in order, used array elements only          (MOVE)
  * Firmware -> host:
  *   "CWMR" | u32 len (=sizeof(fw_reply_t)=22) | fw_reply_t (packed) | u32 crc32
  *   sent while idle at boot (READY, repeated until the first command), after receiving a command (ACK or NAK|BAD_*),
@@ -69,7 +71,7 @@ static inline int sim_array(sim_rd_t *r, uint32_t *len, uint32_t *arr)
     return MP_OK;
 }
 
-/* Blocks for a frame header ("CWM" + 'P' or 'H'); until the first one arrives it repeats a READY reply every ~0.5 s,
+/* Blocks for a frame header ("CWM" + 'P', 'H', 'W' or 'M'); until the first one arrives it repeats a READY reply every ~0.5 s,
  * because the host connects to the UART a moment after boot. Returns the type character. */
 static inline char sim_wait_command(void)
 {
@@ -81,7 +83,7 @@ static inline char sim_wait_command(void)
             if (!host_seen && ++idle % 5000 == 0) { fw_reply_t r = { .flags = MP_F_READY }; sim_send_reply(&r); }
         }
         if (m < 3) m = (b == "CWM"[m]) ? m + 1 : (b == 'C' ? 1 : 0);
-        else if (b == 'P' || b == 'H') { host_seen = true; return (char)b; }
+        else if (b == 'P' || b == 'H' || b == 'W' || b == 'M') { host_seen = true; return (char)b; }
         else m = (b == 'C') ? 1 : 0;
     }
 }
@@ -106,6 +108,36 @@ static inline int sim_receive_run(carriage_profile_t *c, spindle_profile_t *s)
     uint32_t crc = ~r.crc;
     crc_rx = sim_u32(&r, false);
     return crc == crc_rx ? MP_OK : MP_ERR_CRC;
+}
+
+/* After sim_wait_command() returned 'M': one carriage_profile_t. */
+static inline int sim_receive_move(carriage_profile_t *c)
+{
+    sim_rd_t r = { 0xFFFFFFFFu }; int e;
+    uint32_t len = sim_u32(&r, false);
+    c->timer_hz = sim_u32(&r, true); c->dir = sim_u32(&r, true);
+    if ((e = sim_array(&r, &c->accel_len, c->accel))) return e;
+    c->cruise_period = sim_u32(&r, true); c->cruise_steps = sim_u32(&r, true);
+    if ((e = sim_array(&r, &c->decel_len, c->decel))) return e;
+    if (len != 4 * (6 + c->accel_len + c->decel_len)) return MP_ERR_LEN;
+    uint32_t crc = ~r.crc;
+    return crc == sim_u32(&r, false) ? MP_OK : MP_ERR_CRC;
+}
+
+/* After sim_wait_command() returned 'W'. */
+static inline int sim_receive_wind(coil_profile_t *c)
+{
+    sim_rd_t r = { 0xFFFFFFFFu }; int e;
+    uint32_t len = sim_u32(&r, false);
+    c->timer_hz = sim_u32(&r, true); c->spindle_dir = sim_u32(&r, true);
+    if ((e = sim_array(&r, &c->accel_len, c->accel))) return e;
+    if ((e = sim_array(&r, &c->decel_len, c->decel))) return e;
+    c->velocity_um_s = sim_u32(&r, true); c->radius_um = sim_u32(&r, true); c->wire_diameter_um = sim_u32(&r, true);
+    c->layer_count = sim_u32(&r, true); c->turns_per_layer = sim_u32(&r, true); c->steps_per_rev = sim_u32(&r, true);
+    c->carriage_steps_per_mm = sim_u32(&r, true); c->start_offset_steps = sim_u32(&r, true); c->offset_sps = sim_u32(&r, true);
+    if (len != 4 * (13 + c->accel_len + c->decel_len)) return MP_ERR_LEN;
+    uint32_t crc = ~r.crc;
+    return crc == sim_u32(&r, false) ? MP_OK : MP_ERR_CRC;
 }
 
 /* After sim_wait_command() returned 'H'. */

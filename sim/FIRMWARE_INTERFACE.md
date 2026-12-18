@@ -37,6 +37,20 @@ Each axis move is: S-curve acceleration, constant velocity, S-curve deceleration
 | `home_cmd_t` | `seek_sps, backoff_steps, max_travel_steps` |
 | `fw_reply_t` (packed, 22 bytes) | `u16 flags, u32 span_steps, carriage_steps_done, spindle_steps_done, carriage_steps_expected, spindle_steps_expected` |
 
+### Whole coils: `coil_profile_t` (command `'W'`)
+Sent by the coil designer (a separate project) through `POST /api/wind`.
+Fields: `timer_hz, spindle_dir, accel[], decel[], velocity_um_s, radius_um, wire_diameter_um, layer_count, turns_per_layer,
+steps_per_rev, carriage_steps_per_mm, start_offset_steps, offset_sps`.
+After HOME the carriage moves `start_offset_steps` away from the motors, then winds: the carriage is geared to the spindle
+(one wire diameter per turn) and reverses after each layer, while the spindle keeps turning. Layer `n` cruises at
+`velocity_um_s / (radius_um + wire_diameter_um * (n + 0.5))` rad/s, changing in one step between layers. For a polygon
+`radius_um` is perimeter / 2 pi. Read it with `sim_receive_wind()`, then reply as for RUN.
+
+### Several bobbins: moves between them (command `'M'`)
+For more than one bobbin on the shaft the designer sends: coil 1, a move, coil 2, a move, ... The move is a
+`carriage_profile_t` on its own (`POST /api/move`, spindle stopped), read with `sim_receive_move()`; reply as for RUN.
+Coils after the first have `start_offset_steps = 0`. The host does not home between them.
+
 Spindle cruise period: `omega = velocity_um_s / radius_um` (rad/s), `period = timer_hz / (omega * steps_per_rev / (2*pi))`.
 The ramp arrays were built by the host for the base radius. `wire_diameter_um` and `layer_count` are for your winding logic.
 Both axes start together.
@@ -76,6 +90,8 @@ Console UART0, no flow control, little endian, every frame `magic | u32 len | pa
 | direction | magic | payload |
 |---|---|---|
 | host to firmware | `CWMH` | `home_cmd_t` words (len 12) |
+| host to firmware | `CWMM` | `carriage_profile_t` fields in order (move between bobbins) |
+| host to firmware | `CWMW` | `coil_profile_t` fields in order, used array elements only |
 | host to firmware | `CWMP` | carriage fields then spindle fields, in struct order. Only the used array elements are sent, each array after its length |
 | firmware to host | `CWMR` | `fw_reply_t` (len 22) |
 

@@ -10,6 +10,15 @@ export const DRIVER_PINS = ['MS1', 'MS2', 'ENN', 'STEP', 'DIR'];
 export const SWITCH_PINS = ['COM', 'NO', 'NC'];
 export const gpioNum = (t) => { const m = /^esp\.GPIO(\d+)$/.exec(t); return m ? +m[1] : null; };
 
+/** The linear rail in the GLB: 250 mm long, its motor end 73.1 mm from the motor end of the 2020 extrusion. The carriage block covers
+ *  carriage_group X + 73.1 .. X + 113 (model units, mm). */
+export const RAIL_START_MM = 73.1, RAIL_LENGTH_MM = 250, BLOCK_MM = [73.1, 113.0], EXTRUSION_MM = 400;
+/** Moving the rail takes the limit switches (and the carriage's power-on position) with it; the spindle stays where it is. */
+export function moveRail(mech, railStartMm) {
+  const d = railStartMm - (mech.railStartMm ?? RAIL_START_MM), at = (v) => Math.round((v + d) * 1000) / 1000;
+  return { ...mech, railStartMm, nearTripMm: at(mech.nearTripMm), startMm: at(mech.startMm) };
+}
+
 export const DEFAULT_CONFIG = {
   // Wiring (terminal <-> terminal). Matches the reference firmware's pin choices.
   wires: [
@@ -30,6 +39,8 @@ export const DEFAULT_CONFIG = {
     spacingMm: 135.8,     // distance between the two trip points
     startMm: 100.0,       // carriage position at power-on
     hardStopMarginMm: 5.0,// travel allowed past a switch before a crash is flagged
+    railStartMm: RAIL_START_MM,    // motor end of the linear rail, from the motor end of the 2020 extrusion
+    railLengthMm: RAIL_LENGTH_MM,  // the carriage block must stay on it
     carriageDirHighAway: true,   // DIR=1 moves carriage away from the motors
     spindleDirHighPositive: true,
   },
@@ -159,6 +170,8 @@ export class Machine {
     const lo = m.nearTripMm - m.hardStopMarginMm, hi = m.nearTripMm + m.spacingMm + m.hardStopMarginMm;
     if ((x < lo || x > hi) && !this.failures.length)
       this.failures.push(`CRASH: carriage ${x < lo ? 'hit motor end' : 'hit far end'} (${x.toFixed(2)} mm) at t=${(tNs / 1e9).toFixed(4)}s`);
+    const rail = m.railStartMm ?? RAIL_START_MM, end = rail + (m.railLengthMm ?? RAIL_LENGTH_MM), off = x + BLOCK_MM[0] < rail - 1e-6 ? 'motor' : x + BLOCK_MM[1] > end + 1e-6 ? 'far' : null;
+    if (off && !this.failures.length) this.failures.push(`CRASH: carriage ran off the ${off} end of the rail (${x.toFixed(2)} mm) at t=${(tNs / 1e9).toFixed(4)}s`);
     this._syncSwitches();
   }
   _inputChanges() {

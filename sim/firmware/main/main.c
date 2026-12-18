@@ -152,6 +152,43 @@ static inline void IRAM_ATTR arm(uint64_t when)
     gptimer_set_alarm_action(timer, &ac);
 }
 
+/* ---------------- winding: carriage geared to the spindle ---------------- */
+static struct {
+    volatile bool on;
+    uint32_t c_layer, s_layer;       /* steps per layer */
+    uint32_t k;                      /* sub-ticks per spindle step, so the carriage never needs more than one step per tick */
+    uint32_t sub, per, acc, s_in, layer, layers;
+    uint32_t period[MP_MAX_LAYERS];  /* spindle cruise period of each layer */
+} W;
+
+static inline void IRAM_ATTR pulse(axis_t *a)
+{
+    if (a->dir_pending) { wr(a->dir_bit, (a->sign > 0) == a->dir_high_is_plus); a->dir_pending = false; }
+    wr(a->step_bit, true);
+    __asm__ volatile("nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop");
+    wr(a->step_bit, false);
+    a->pos += a->sign; a->done++;
+}
+static inline uint32_t IRAM_ATTR sub_period(void) { return W.per / W.k + (W.sub < W.per % W.k ? 1 : 0); }
+
+static inline void IRAM_ATTR wind_tick(void)
+{
+    W.acc += W.c_layer;
+    if (W.acc >= W.s_layer * W.k) { W.acc -= W.s_layer * W.k; pulse(&C); }
+    if (++W.sub == W.k) {
+        W.sub = 0;
+        pulse(&S);
+        if (++W.s_in == W.s_layer && W.layer + 1 < W.layers) {     /* layer finished: reverse the carriage, new spindle speed */
+            W.s_in = 0; W.layer++;
+            C.sign = -C.sign; C.dir_pending = true;
+            S.r.cruise_period = W.period[W.layer];
+        }
+        W.per = prof_next(&S);
+        if (!W.per) { S.active = false; W.on = false; return; }
+    }
+    S.next += sub_period();
+}
+
 static bool IRAM_ATTR on_alarm(gptimer_handle_t t, const gptimer_alarm_event_data_t *e, void *u)
 {
     uint32_t in = dedic_gpio_cpu_ll_read_in() >> in_off;
@@ -160,8 +197,8 @@ static bool IRAM_ATTR on_alarm(gptimer_handle_t t, const gptimer_alarm_event_dat
     uint64_t now = e->alarm_value;
     if (homing < 0 && near) C.active = false;                              /* seeking: stop the carriage on the switch */
     else if (homing > 0 && far) C.active = false;
-    else if (C.active && ((C.sign > 0 && far) || (C.sign < 0 && near))) { fault = true; limit_flags |= C.sign > 0 ? MP_F_LIMIT_FAR : MP_F_LIMIT_NEAR; C.active = false; S.active = false; }
-    if (S.active && S.next <= now) axis_step(&S);
+    else if ((C.active || W.on) && ((C.sign > 0 && far) || (C.sign < 0 && near))) { fault = true; limit_flags |= C.sign > 0 ? MP_F_LIMIT_FAR : MP_F_LIMIT_NEAR; C.active = false; S.active = false; W.on = false; }
+    if (S.active && S.next <= now) { if (W.on) wind_tick(); else axis_step(&S); }
     if (C.active && C.next <= now) axis_step(&C);
     uint64_t nxt = UINT64_MAX;
     if (C.active) nxt = C.next;
@@ -285,6 +322,63 @@ static home_cmd_t hcmd;
 
 static uint16_t bad_flag(int e) { return e == MP_ERR_CRC ? MP_F_BAD_CRC : e == MP_ERR_LEN ? MP_F_BAD_LEN : MP_F_BAD_RANGE; }
 
+static coil_profile_t coil;
+
+static uint16_t do_wind(void)
+{
+    int e = sim_receive_wind(&coil);
+    if (e) { printf("bad wind frame (%d)\n", e); return MP_F_NAK | bad_flag(e); }
+    if (coil.timer_hz != TIMER_HZ) return MP_F_NAK | MP_F_BAD_TIMER;
+    uint64_t s_layer = (uint64_t)coil.turns_per_layer * coil.steps_per_rev;
+    uint64_t c_layer = ((uint64_t)coil.turns_per_layer * coil.wire_diameter_um * coil.carriage_steps_per_mm + 500) / 1000;
+    uint64_t s_total = s_layer * coil.layer_count;
+    if (!coil.velocity_um_s || !coil.radius_um || !coil.wire_diameter_um || !coil.offset_sps || !s_layer || !c_layer
+        || !coil.layer_count || coil.layer_count > MP_MAX_LAYERS || s_total > 0x7fffffff || c_layer > 0x0fffffff || s_layer > 0x0fffffff
+        || (uint64_t)coil.accel_len + coil.decel_len > s_total) return MP_F_NAK | MP_F_BAD_RANGE;
+    reply(MP_F_ACK);
+    for (uint32_t n = 0; n < coil.layer_count; n++) {
+        double r = (double)coil.radius_um + coil.wire_diameter_um * (n + 0.5);
+        double omega = (double)coil.velocity_um_s / r;
+        W.period[n] = (uint32_t)((double)TIMER_HZ / (omega * coil.steps_per_rev / 6.283185307179586) + 0.5);
+    }
+    rep.carriage_steps_expected = (uint32_t)(c_layer * coil.layer_count); rep.spindle_steps_expected = (uint32_t)s_total;
+    rep.carriage_steps_done = rep.spindle_steps_done = 0;
+    if (coil.start_offset_steps) {                                   /* move to the start of the coil */
+        aux_profile(coil.offset_sps, coil.start_offset_steps); start_axes(&aux, 1, NULL, 1); wait_idle();
+        if (fault) return MP_F_RUN_DONE | MP_F_FAULT | limit_flags;
+    }
+    W.c_layer = (uint32_t)c_layer; W.s_layer = (uint32_t)s_layer; W.layers = coil.layer_count;
+    W.k = (uint32_t)((c_layer + s_layer - 1) / s_layer); W.sub = W.acc = W.s_in = W.layer = 0;
+    S.r = (run_t){ coil.accel, coil.decel, coil.accel_len, coil.decel_len, W.period[0], (uint32_t)s_total - coil.accel_len - coil.decel_len };
+    /* the decel array was built for the last layer's speed */
+    S.phase = 0; S.idx = 0; S.left = 0; S.done = 0; S.sign = coil.spindle_dir ? 1 : -1; S.dir_pending = true;
+    C.done = 0; C.sign = 1; C.dir_pending = true;
+    W.per = prof_next(&S);
+    uint64_t now; gptimer_get_raw_count(timer, &now);
+    S.next = now + 200 + sub_period(); W.on = true; S.active = true; arm(S.next);
+    wait_idle();
+    rep.carriage_steps_done = C.done; rep.spindle_steps_done = S.done;
+    if (C.done != rep.carriage_steps_expected || S.done != rep.spindle_steps_expected) fault = true;
+    return MP_F_RUN_DONE | (fault ? MP_F_FAULT : (MP_F_PASS | MP_F_READY)) | limit_flags;
+}
+
+/* A carriage-only move (spindle stopped), e.g. from one bobbin to the next: a carriage_profile_t, command 'M'. */
+static uint16_t do_move(void)
+{
+    int e = sim_receive_move(&cprof);
+    if (e) { printf("bad move frame (%d)\n", e); return MP_F_NAK | bad_flag(e); }
+    if (cprof.timer_hz != TIMER_HZ) return MP_F_NAK | MP_F_BAD_TIMER;
+    reply(MP_F_ACK);
+    run_t crun = { cprof.accel, cprof.decel, cprof.accel_len, cprof.decel_len, cprof.cruise_period, cprof.cruise_steps };
+    uint32_t total = crun.accel_len + crun.cruise_steps + crun.decel_len;
+    rep.carriage_steps_expected = total; rep.spindle_steps_expected = 0; rep.carriage_steps_done = rep.spindle_steps_done = 0;
+    start_axes(total ? &crun : NULL, cprof.dir, NULL, 1);
+    wait_idle();
+    rep.carriage_steps_done = total ? C.done : 0;
+    if (rep.carriage_steps_done != total) fault = true;
+    return MP_F_RUN_DONE | (fault ? MP_F_FAULT : (MP_F_PASS | MP_F_READY)) | limit_flags;
+}
+
 /* returns the flags for the final reply of the run */
 static uint16_t do_run(void)
 {
@@ -325,7 +419,7 @@ void app_main(void)
             rep.span_steps = (uint32_t)span;
             reply(MP_F_HOME_DONE | MP_F_READY);
         } else {
-            uint16_t f = do_run();
+            uint16_t f = k == 'W' ? do_wind() : k == 'M' ? do_move() : do_run();
             if (f & MP_F_NAK) { reply(f | MP_F_READY); continue; }       /* rejected frame: nothing ran, still ready */
             reply(f);
             if (fault) break;

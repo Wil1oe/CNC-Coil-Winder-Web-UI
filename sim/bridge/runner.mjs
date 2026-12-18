@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
-import { deriveFirmware, defsString } from '../web/fwconfig.js';
-import { crc32, buildMotion, buildFrame, buildHome, buildHomeFrame } from '../web/scurve.js';
+import { deriveFirmware, defsString, DEFAULT_FW } from '../web/fwconfig.js';
+import { crc32, buildMotion, buildFrame, buildHome, buildHomeFrame, validateCoil, buildWindFrame, validateMove, buildMoveFrame } from '../web/scurve.js';
 
 /** Firmware projects: sim/projects/<folder>/firmware.json  { name, description, dir (relative to the manifest, default ".") }.
  *  `dir` must contain a CMakeLists.txt (an ESP-IDF project for esp32c3). Names are the only thing the web UI can select. */
@@ -26,6 +26,7 @@ export function discoverFirmwares(simDir) {
 
 export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onReset }) {
   const toolsDir = path.join(simDir, '..', 'tools'), projectsDir = path.join(simDir, 'projects');
+  const buildName = /^[A-Za-z0-9_]{1,30}$/.test(process.env.COIL_BUILD_DIR || '') ? process.env.COIL_BUILD_DIR : 'build_idf';   // two servers must not share one
   const qemuBin = path.join(toolsDir, 'qemu-system-riscv32-pinbridge');
   // state: idle | building | running (booting or executing `cmd`) | ready (session alive, waiting for a command) | error | stopped
   const st = { state: 'idle', cmd: null, phase: '', buildPct: 0, startedAt: 0, cmdStartedAt: 0, endedAt: 0, uart: '', cmdUart: '', buildLog: [], result: null, error: null,
@@ -69,16 +70,16 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
       if (!savedHome) { st.error = 'no saved home'; st.result = 'FAIL'; s.queue.length = 0; commandDone(); return; }
       onReset?.(savedHome);                                                   // model: carriage and spindle back to the saved home
       st.homed = { steps: savedHome.steps, backoffSteps: savedHome.backoffSteps, cap: savedHome.cap, mm: savedHome.mm, restored: true };
-      s.cap = savedHome.cap; s.fresh = true; st.error = null; commandDone(); return;
+      s.cap = savedHome.cap; s.fresh = true; s.pos = 0; st.error = null; commandDone(); return;
     }
-    if (c.kind === 'run' && s.cap != null && c.motionSteps > s.cap) {                // cap against the homed travel
+    if (c.kind !== 'home' && c.kind !== 'reset' && s.cap != null && c.motionSteps > s.cap) {                // cap against the homed travel
       st.error = `carriage steps ${c.motionSteps} exceed the homed travel limit of ${s.cap}`; st.result = 'FAIL'; s.queue.length = 0; commandDone(); return;
     }
     st.cmd = c.kind; st.state = 'running'; st.cmdUart = ''; st.cmdStartedAt = Date.now(); st.runMark = null; st.error = null; st.endedAt = 0;
-    if (c.kind === 'run') st.result = null;
-    st.phase = c.kind === 'home' ? 'homing' : 'running motion';
+    if (c.kind !== 'home') st.result = null;
+    st.phase = c.kind === 'home' ? 'homing' : c.kind === 'wind' ? 'winding' : c.kind === 'move' ? 'moving carriage' : 'running motion';
     s.cur = c; clearTimeout(s.timer); s.timer = setTimeout(() => { st.error = `command timed out after ${st.timeoutS}s`; st.result = 'FAIL'; endSession('error'); }, st.timeoutS * 1000);
-    st.runMark = c.kind === 'run' ? { ...(getProgress?.() || {}), totals: c.totals } : { ...(getProgress?.() || {}) };
+    st.runMark = c.kind !== 'home' ? { ...(getProgress?.() || {}), totals: c.totals } : { ...(getProgress?.() || {}) };
     s.uart.write(c.frame);
   }
 
@@ -119,35 +120,35 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
     }
     if (r.flags & F.FAULT) {
       st.faulted = true; st.result = 'FAIL'; st.cmd = null;
-      st.error = `firmware fault (${flagNames(r.flags & (F.LIMIT_NEAR | F.LIMIT_FAR | F.FAULT))})`; if (c.kind === 'run') st.runReply = r;
+      st.error = `firmware fault (${flagNames(r.flags & (F.LIMIT_NEAR | F.LIMIT_FAR | F.FAULT))})`; if (c.kind !== 'home') st.runReply = r;
       setTimeout(() => commandDone(), 1200); return;
     }
     if (c.kind === 'home' && (r.flags & F.HOME_DONE)) {
       st.homed = { steps: r.spanSteps, backoffSteps: c.backoffSteps, cap: Math.max(0, r.spanSteps - c.backoffSteps), mm: r.spanSteps / c.cSpMm };
-      s.cap = st.homed.cap; s.fresh = true; s.cur = null; commandDone(); return;
+      s.cap = st.homed.cap; s.fresh = true; s.pos = 0; s.cur = null; commandDone(); return;
     }
-    if (c.kind === 'run' && (r.flags & F.RUN_DONE)) {
+    if (c.kind !== 'home' && (r.flags & F.RUN_DONE)) {
       st.runReply = r; s.cur = null;
       if (r.cExpected !== c.totals.c || r.sExpected !== c.totals.s) { st.faulted = true; st.result = 'FAIL'; st.error = `firmware received different step totals (carriage ${r.cExpected}/${c.totals.c}, spindle ${r.sExpected}/${c.totals.s})`; setTimeout(() => commandDone(), 1200); return; }
-      if (r.flags & F.PASS) { st.result = 'PASS'; s.fresh = false; commandDone(); }
+      if (r.flags & F.PASS) { st.result = 'PASS'; s.fresh = false; s.pos = c.endPos ? c.endPos(s.pos ?? 0) : null; commandDone(); }
       else { st.faulted = true; st.result = 'FAIL'; st.error = 'firmware reported failure'; setTimeout(() => commandDone(), 1200); }
     }
   }
 
   async function bootSession(cfg, d, sig, fw) {
-    const my = ++token; fwDir = fw.dir; buildDir = path.join(fw.dir, 'build_idf'); st.firmware = fw.name;
+    const my = ++token; fwDir = fw.dir; buildDir = path.join(fw.dir, buildName); st.firmware = fw.name;
     Object.assign(st, { state: 'building', cmd: null, phase: 'building firmware', buildPct: 0, startedAt: Date.now(), endedAt: 0, uart: '', cmdUart: '', buildLog: [], result: null, error: null,
                         defs: d.defs, notes: d.notes, timeoutS: d.timeoutS, homed: null, runMark: null, faulted: false });
     const code = await sh(
-      'set -e; . "$1/export.sh" >/dev/null 2>&1; cd "$2"; idf.py -B build_idf "-DCOIL_DEFS=$3" build; cd build_idf; ' +
+      'set -e; . "$1/export.sh" >/dev/null 2>&1; cd "$2"; idf.py -B "$4" "-DCOIL_DEFS=$3" build; cd "$4"; ' +
       'esptool.py --chip esp32c3 merge_bin --fill-flash-size 2MB -o flash.bin @flash_args',
-      [path.join(toolsDir, 'esp-idf'), fwDir, defsString(d.defs)], fwDir,
+      [path.join(toolsDir, 'esp-idf'), fwDir, defsString(d.defs), buildName], fwDir,
       (l) => { st.buildLog.push(l); if (st.buildLog.length > 300) st.buildLog.shift(); let m = /^\[\s*(\d+)%\]/.exec(l); if (m) st.buildPct = +m[1]; else if ((m = /^\[(\d+)\/(\d+)\]/.exec(l))) st.buildPct = Math.round((100 * m[1]) / m[2]); });
     buildChild = null;
     if (my !== token) return;
     if (code !== 0) { st.state = 'error'; st.error = 'firmware build failed (see build log)'; st.endedAt = Date.now(); onEnd?.(st); return; }
     st.buildPct = 100; st.state = 'running'; st.phase = 'booting firmware'; st.cmd = 'boot'; onStart?.(cfg);
-    const uartSock = path.join(simDir, 'runs', 'uart.sock'); try { fs.unlinkSync(uartSock); } catch {}
+    const uartSock = sock + '.uart';                      // one per server, so two servers do not share it try { fs.unlinkSync(uartSock); } catch {}
     const q = spawn(qemuBin, ['-L', path.join(toolsDir, 'qemu', 'qemu', 'share', 'qemu'), '-M', 'esp32c3', '-nographic', '-icount', 'shift=3,sleep=off',
       '-global', 'driver=timer.esp32c3.timg,property=wdt_disable,value=true', '-drive', `file=${path.join(buildDir, 'flash.bin')},if=mtd,format=raw`,
       '-chardev', `socket,id=ser0,path=${uartSock},server=on,wait=off`, '-serial', 'chardev:ser0', '-monitor', 'none'],
@@ -173,8 +174,9 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
   const homeSigOf = (cfg, d) => JSON.stringify([cfg.wires, cfg.pulls, { ...cfg.mech, startMm: 0 }, d.defs.C_MICROSTEPS, d.defs.FULL_STEPS_REV, d.defs.LEAD_UM, d.defs.PIN_NEAR, d.defs.PIN_FAR, d.defs.NEAR_ACTIVE_LEVEL, d.defs.FAR_ACTIVE_LEVEL]);
   const sigOf = (cfg, d, fw) => fw.name + fw.dir + defsString(d.defs) + JSON.stringify([cfg.wires, cfg.pulls, cfg.mech]);
 
-  /** kind: 'home' | 'run'. Starts (or restarts) the session when needed, then queues the command(s). */
-  async function command(kind, cfg) {
+  /** kind: 'home' | 'run' | 'reset' | 'wind' (coil struct in `coil`). Starts (or restarts) the session when needed, then queues the command(s). */
+  /** cont: continue the current session without homing (the next bobbin of a sequence). 'move' always continues. */
+  async function command(kind, cfg, coil, cont = false) {
     if (busy()) return { ok: false, status: 409, error: 'a build or command is already in progress' };
     const fw = discoverFirmwares(simDir).find((f) => f.name === (cfg.firmware || 'reference'));
     if (!fw) return { ok: false, status: 400, error: 'unknown firmware ' + JSON.stringify(cfg.firmware) };
@@ -182,7 +184,7 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
     if (d.errors.length) return { ok: false, status: 400, error: d.errors.join('; '), errors: d.errors };
     if (Buffer.byteLength(sock) >= 107) return { ok: false, status: 500, error: 'socket path too long for QEMU' };
     for (const f of [qemuBin, path.join(toolsDir, 'esp-idf', 'export.sh')]) if (!fs.existsSync(f)) return { ok: false, status: 500, error: 'missing ' + f };
-    const home = buildHome(cfg.fw, d.defs), cmds = [];
+    const home = buildHome({ ...DEFAULT_FW, ...(cfg.fw || {}) }, d.defs), cmds = [];   // a config no page has posted has no fw block
     const hsig = homeSigOf(cfg, d);
     if (kind === 'reset') {
       if (!savedHome) return { ok: false, status: 400, error: 'no saved home: press Home, then Save home' };
@@ -193,6 +195,28 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
       const mo = buildMotion(cfg.motion, d.defs);
       if (mo.errors.length) return { ok: false, status: 400, error: mo.errors.join('; '), errors: mo.errors };
       motion = mo;
+    }
+    let wind = null, move = null;
+    if (kind === 'wind') {
+      const bad = validateCoil(coil, d.defs.MP_MAX);
+      if (bad) return { ok: false, status: 400, error: bad };
+      const travel = Math.round(coil.turns_per_layer * coil.wire_diameter_um * coil.carriage_steps_per_mm / 1000);
+      const spindle = coil.turns_per_layer * coil.steps_per_rev * coil.layer_count;
+      const seconds = coil.turns_per_layer * coil.layer_count * 2 * Math.PI * (coil.radius_um + coil.wire_diameter_um * coil.layer_count / 2) / coil.velocity_um_s;
+      wind = { frame: Buffer.from(buildWindFrame(coil)), totals: { c: travel * coil.layer_count, s: spindle }, motionSteps: coil.start_offset_steps + travel, seconds,
+        endPos: (p) => p + coil.start_offset_steps + (coil.layer_count % 2 ? travel : 0) };
+    }
+    if (kind === 'move') {
+      const bad = validateMove(coil, d.defs.MP_MAX);
+      if (bad) return { ok: false, status: 400, error: bad };
+      const steps = coil.accel.length + coil.cruise_steps + coil.decel.length, delta = coil.dir ? steps : -steps;
+      move = { frame: Buffer.from(buildMoveFrame(coil)), totals: { c: steps, s: 0 }, endPos: (p) => p + delta, delta };
+      cont = true;
+    }
+    if (cont) {                                                        // the carriage position must be known: same live session
+      if (!session || st.state !== 'ready' || st.faulted || session.sig !== sigOf(cfg, d, fw) || session.pos == null) return { ok: false, status: 409, error: 'the sequence was interrupted: start it again from the first bobbin' };
+      const far = session.pos + (move ? Math.max(0, move.delta) : wind.motionSteps);
+      if (far > session.cap || (move && session.pos + move.delta < 0)) return { ok: false, status: 400, error: `the carriage would leave the homed travel (${far} of ${session.cap} steps)` };
     }
     const sig = sigOf(cfg, d, fw);
     const reuse = session && session.sig === sig && st.state === 'ready' && !st.faulted;
@@ -209,7 +233,17 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
       cmds.push({ kind: 'run', frame: Buffer.from(buildFrame(motion.carriage, motion.spindle)), totals: { c: motion.stats.carriage.steps, s: motion.stats.spindle.steps }, motionSteps: motion.stats.carriage.steps });
       st.motion = { ...motion.stats, cSpMm: motion.cSpMm, sSpRev: motion.sSpRev };
     }
-    st.timeoutS = d.timeoutS;
+    if (kind === 'wind') {
+      if (cont || (reuse && session.fresh)) cmds.pop();
+      cmds.push({ kind: 'wind', ...wind, motionSteps: (cont ? session.pos : 0) + wind.motionSteps });
+      st.motion = { cSpMm: coil.carriage_steps_per_mm, sSpRev: coil.steps_per_rev };
+    }
+    if (kind === 'move') {
+      cmds.pop();
+      cmds.push({ kind: 'move', ...move });
+      st.motion = { cSpMm: d.defs.FULL_STEPS_REV * d.defs.C_MICROSTEPS * 1000 / d.defs.LEAD_UM, sSpRev: 0 };
+    }
+    st.timeoutS = kind === 'wind' ? Math.min(7200, Math.max(d.timeoutS, Math.ceil(wind.seconds * 8) + 120)) : d.timeoutS;   // simulation is slower than real time
     if (reuse) { session.homeSig = hsig; session.queue.push(...cmds); pump(); return { ok: true, reused: true, defs: d.defs, notes: d.notes }; }
     if (session) { session.killed = true; endSession(); }
     session = { q: { killed: true, kill() {} }, queue: cmds, sig, homeSig: hsig, booted: false, cap: null, fresh: false, cur: null, uart: null, timer: null, killed: false };
@@ -246,6 +280,14 @@ export function createRunner({ simDir, sock, onStart, getProgress, onEnd, onRese
         const mk = st.runMark || {}, pr = p.presses || { near: 0, far: 0 }, m0 = mk.presses || { near: 0, far: 0 };
         const n = pr.near - m0.near, f = pr.far - m0.far, stg = f > 0 ? 2 : n > 0 ? 1 : 0;
         overall = 0.15 + stg * 0.28; phase = ['homing: seeking near switch', 'homing: measuring travel to far switch', 'homing: returning to near switch'][stg];
+      } else if (st.cmd === 'wind') {
+        const mk = st.runMark || { spindleDeg: p.spindleDeg, totals: {} }, T = mk.totals || {};
+        const sf = T.s ? Math.min(1, Math.abs(p.spindleDeg - mk.spindleDeg) / 360 * st.motion.sSpRev / T.s) : 0;
+        overall = 0.1 + 0.88 * sf; phase = `winding: ${Math.round(sf * 100)}%`;
+      } else if (st.cmd === 'move') {
+        const mk = st.runMark || { carriageMm: p.carriageMm, totals: {} }, T = mk.totals || {};
+        const cf = T.c ? Math.min(1, Math.abs(p.carriageMm - mk.carriageMm) * st.motion.cSpMm / T.c) : 1;
+        overall = 0.1 + 0.88 * cf; phase = `moving to the next bobbin: ${Math.round(cf * 100)}%`;
       } else if (st.cmd === 'run') {
         const mk = st.runMark || { carriageMm: p.carriageMm, spindleDeg: p.spindleDeg, totals: {} }, T = mk.totals || {};
         const cf = T.c ? Math.min(1, Math.abs(p.carriageMm - mk.carriageMm) * st.motion.cSpMm / T.c) : 1;
