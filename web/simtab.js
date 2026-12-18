@@ -316,7 +316,7 @@ async function send() {
   if (step.type === 'wind') j.marks[step.index] = { t0: j.i === 0 && !r.body.reused ? 0 : before.t, t1: Infinity };
   status = null; await poll();                                   // only a status read after the send may end this step
   if (job !== j) return;
-  j.sent = true; buttons();
+  j.stepA = before.a; j.sent = true; buttons();
 }
 function fail(msg) { job.live = false; job.waiting = false; note(`<h2 class="err">FAIL</h2><div class="err">${esc(msg)}</div>`); jumpLink(); buttons(); }
 function jumpLink() { $('jumps').hidden = tl.failAt == null; if (tl.failAt != null) $('jumps').textContent = `First failure at ${(tl.failAt / 1e9).toFixed(3)} s: jump there`; }
@@ -381,12 +381,18 @@ async function poll() {
 /** A step of the job has ended: record it and go on. */
 function stepDone(s) {
   const step = job.steps[job.i], r = s.runReply, fails = s.sim?.failures || [];
-  const pass = s.result === 'PASS' && !fails.length;
+  let pass = s.result === 'PASS' && !fails.length, grooveMsg = '';
+  if (step.type === 'wind' && job.stepA != null) {
+    // the coil must end with its groove back at the wire feed: never short of it (the spindle only turns on, so an overspin would be fine, an underspin is not)
+    const tol = 1.5 * 360 / step.coil.steps_per_rev, off = (((TL.a.at(-1) - job.stepA) % 360) + 360) % 360, short = off > tol && 360 - off > tol, under = off > 180 && 360 - off > tol;
+    if (short) { pass = false; grooveMsg = ` ✗ ended ${under ? (360 - off).toFixed(1) + '° short of' : off.toFixed(1) + '° past'} the groove`; }
+    else grooveMsg = ' · ends at the groove';
+  }
   const name = step.type === 'wind' ? `bobbin ${step.index + 1}` : `move to bobbin ${step.index + 1}`;
   if (step.type === 'wind') job.marks[step.index].t1 = TL.t.at(-1) ?? 0;
   if (!job.fitted && carriage) { fitBobbins(); job.fitted = true; }
-  note(`<div class="${pass ? 'ok' : 'err'}">${pass ? '✓' : '✗'} ${name}` + (r ? `: carriage ${r.cDone}/${r.cExpected}, spindle ${r.sDone}/${r.sExpected} steps` : '') + '</div>');
-  if (!pass) { fail([s.error, ...fails].filter(Boolean).join('; ') || 'the run did not pass'); return; }
+  note(`<div class="${pass ? 'ok' : 'err'}">${pass ? '✓' : '✗'} ${name}` + (r ? `: carriage ${r.cDone}/${r.cExpected}, spindle ${r.sDone}/${r.sExpected} steps` : '') + grooveMsg + '</div>');
+  if (!pass) { fail([s.error, ...fails].filter(Boolean).join('; ') || (grooveMsg ? 'the coil did not end at the groove: ' + grooveMsg.replace(/^ ✗ /, '') : 'the run did not pass')); return; }
   job.i++; job.sent = false;
   if (job.i >= job.steps.length) { job.live = false; finished(); return; }
   if ($('runMode').value === 'step' && step.type === 'wind') { job.waiting = true; return; }   // pause after each bobbin
