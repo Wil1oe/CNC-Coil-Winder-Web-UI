@@ -73,6 +73,9 @@ Turns per layer = coil length / insulated diameter, rounded down.
 Add or copy bobbins; each has its own shape, wire and layers. They sit along the shaft with printed spacers between them (6 mm by default, 2 mm minimum),
 so neighbouring windings are 19 mm plus the spacer apart. Every bobbin except the last needs an odd number of layers, so that
 its wire ends on the side facing the next one.
+Exported bobbins appear on the spindle at once. **Wind it** boots the firmware and homes, then waits: attach the wire, press
+**Wire attached**, and winding starts. The real machine will follow the same steps.
+
 The app sends coil 1, a carriage move (s-curve, spindle stopped), coil 2, and so on. **Wind it** (on the Firmware testing tab) does them all, or one at a
 time with a **Next bobbin** button. The page sends each step, so keep it open while it runs.
 

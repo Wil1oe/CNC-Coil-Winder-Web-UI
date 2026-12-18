@@ -31,11 +31,26 @@ function describe() {
     : loaded ? `${n} bobbin${n > 1 ? 's' : ''} exported from the Coil tab.` : `Following the Coil tab: ${n} bobbin${n > 1 ? 's' : ''}.`;
   $('loaded').innerHTML = what + seq.errors.map((e) => `<div class="err">${e}</div>`).join('');
 }
+/** What a run would fit on the spindle: the bobbins with their windings and printed parts. */
+function planJob(seq, settings) {
+  const bobbins = seq.bobbins.map((b, i) => ({ design: structuredClone(settings.bobbins[i]), coil: seq.steps.find((s) => s.type === 'wind' && s.index === i).coil, startMm: b.startMm, spec: b.spec }));
+  const parts = structuredClone(seq.parts), meshes = cadRun('mesh', parts);   // built while the firmware boots
+  meshes.catch(() => {});
+  return { bobbins, parts, meshes, a0: 0, key: JSON.stringify([seq.steps, seq.parts, settings.bobbins]) };
+}
+let preview = null;                                             // the bobbins shown on the spindle as soon as something is exported
+function showPreview() {
+  const { seq, settings, loaded } = shown;
+  if (job || !loaded || !seq?.steps.length || seq.errors.length) return;
+  const key = JSON.stringify([seq.steps, seq.parts, settings.bobbins]);
+  if (preview?.key === key && shownBobbins.length) return;
+  preview = planJob(seq, settings); fitBobbins(preview);
+}
 function show() {
   if (!shown.seq) return;
   if (!shown.seq.errors.some((m) => /rod|reach|rail/.test(m))) refit();
   $('struct').textContent = describeStructs(shown.seq.steps);
-  describe(); buttons();
+  describe(); buttons(); showPreview();
 }
 $('dljson').onclick = () => download('coils.json', JSON.stringify({ settings: shown.settings, steps: shown.seq.steps }, null, 1));
 $('dlh').onclick = () => download('coil_design.h', sequenceHeader(shown.seq.steps));
@@ -150,7 +165,7 @@ async function addParts(mine, turn) {
   const list = mine.parts, groups = shownBobbins.slice();
   let meshes;
   try { ({ meshes } = await mine.meshes); } catch (e) { $('hud').textContent = e.message; return; }
-  if (job !== mine || shownBobbins[0] !== groups[0]) return;              // another run has started since
+  if (shownBobbins[0] !== groups[0]) return;                               // other bobbins have been fitted since
   list.forEach((p, i) => {
     const b = mine.bobbins[p.index], holder = new THREE.Group(), mesh = cadMesh(meshes[i], p.kind === 'spacer' ? 0xc9d1d9 : COLORS[p.index % 3][p.half === 'top' ? 0 : 1]);
     holder.rotation.x = turn; holder.add(mesh);
@@ -167,14 +182,14 @@ async function addParts(mine, turn) {
     groups[p.index].group.add(holder);
   });
 }
-function fitBobbins() {
+function fitBobbins(j = job) {
   removeBobbins();
-  let phase = job.a0;
+  let phase = j.a0;
   // every winding is a whole number of turns, so one mounting angle puts all grooves toward the wire feed between windings
   const a = phase * Math.PI / 180, dy = EYE.y - AXIS.y, dz = EYE.z - AXIS.z;
   const turn = Math.atan2(-dy * Math.sin(a) + dz * Math.cos(a), dy * Math.cos(a) + dz * Math.sin(a));
-  job.bobbins.forEach((b) => { addBobbin(b.design, b.coil, b.startMm, phase, turn); phase += (b.coil.spindle_dir ? 1 : -1) * b.coil.turns_per_layer * b.coil.layer_count * 360; });
-  addParts(job, turn);
+  j.bobbins.forEach((b) => { addBobbin(b.design, b.coil, b.startMm, phase, turn); phase += (b.coil.spindle_dir ? 1 : -1) * b.coil.turns_per_layer * b.coil.layer_count * 360; });
+  addParts(j, turn);
 }
 /** Point of the outline (in bobbin coordinates) that faces the eyelet when the bobbin has turned by `angle`. */
 function contactPoint(ring, angle) {
@@ -227,6 +242,7 @@ const busy = () => status && (status.state === 'building' || status.state === 'r
 function buttons() {
   const { seq, loaded } = shown, ok = !!seq?.steps.length, active = !!job?.live;
   $('run').disabled = !ok || active || busy(); for (const id of ['dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
+  $('wire').hidden = !job?.atHome; $('wire').disabled = busy();
   $('next').hidden = !job?.waiting; $('next').disabled = busy();
   const m = loaded?.from === 'motor' ? loaded : null;
   $('batch').hidden = !(m && job?.finished && m.done < m.total); $('batch').disabled = busy();
@@ -261,11 +277,11 @@ async function send() {
   await poll();                                                  // so the step starts at the end of what is recorded
   const before = { n: TL.t.length, t: TL.t.at(-1) ?? 0, run: runId, a: TL.a.at(-1) ?? 0 };
   const r = await post(step.type === 'wind' ? '/api/wind' : '/api/move',
-    step.type === 'wind' ? { coil: step.coil, continue: j.i > 0, ...j.machine } : { move: step.move, continue: true, ...j.machine });
+    step.type === 'wind' ? { coil: step.coil, continue: true, ...j.machine } : { move: step.move, continue: true, ...j.machine });
   if (job !== j) return;
   j.sending = false;
   if (!r.ok) { fail(r.body.error); return; }
-  if (j.i === 0) { j.baseN = r.body.reused ? before.n : 0; j.a0 = r.body.reused ? before.a : 0; j.run = r.body.reused ? before.run : null; }
+  if (j.i === 0) { j.baseN = r.body.reused ? before.n : 0; j.a0 = r.body.reused ? before.a : 0; j.run = r.body.reused ? before.run : null; if (j.a0 && j.fitted) fitBobbins(j); }
   if (step.type === 'wind') j.marks[step.index] = { t0: j.i === 0 && !r.body.reused ? 0 : before.t, t1: Infinity };
   status = null; await poll();                                   // only a status read after the send may end this step
   if (job !== j) return;
@@ -277,13 +293,26 @@ $('run').onclick = () => {
   const { seq, settings } = shown;
   if (!seq?.steps.length) return;
   $('result').textContent = ''; $('jumps').hidden = true; jog.on = false;
-  const bobbins = seq.bobbins.map((b, i) => ({ design: structuredClone(settings.bobbins[i]), coil: seq.steps.find((s) => s.type === 'wind' && s.index === i).coil, startMm: b.startMm, spec: b.spec }));
-  const parts = structuredClone(seq.parts), meshes = cadRun('mesh', parts);   // built while the firmware boots
-  meshes.catch(() => {});
-  job = { steps: structuredClone(seq.steps), i: 0, bobbins, parts, meshes, machine: { reachMm: settings.reachMm, railStartMm: settings.railStartMm, railLengthMm: settings.railLengthMm }, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
-  removeBobbins(); play.t = 0; play.playing = false;
-  send(); buttons();
+  const plan = preview?.key === JSON.stringify([seq.steps, seq.parts, settings.bobbins]) ? preview : null, mine = plan || planJob(seq, settings);
+  job = { steps: structuredClone(seq.steps), i: 0, bobbins: mine.bobbins, parts: mine.parts, meshes: mine.meshes, machine: { reachMm: settings.reachMm, railStartMm: settings.railStartMm, railLengthMm: settings.railLengthMm }, marks: [], baseN: 0, a0: 0, run: null, live: true, fitted: false };
+  if (!(shown.loaded && shownBobbins.length && preview?.key === mine.key)) removeBobbins(); else job.fitted = true;   // the exported bobbins stay on the spindle
+  play.t = 0; play.playing = false;
+  homeFirst(); buttons();
 };
+/** Boots the firmware and homes, then waits: the wire is attached by hand before winding starts, as it will be on the real machine. */
+async function homeFirst() {
+  const j = job; j.homing = true; buttons();
+  const c = await post('/api/config', config);
+  if (job !== j) return;
+  if (!c.ok || c.body.error !== 'ok') { j.homing = false; fail(c.body.error); return; }
+  const r = await post('/api/home', config);
+  if (job !== j) return;
+  if (!r.ok || r.body.ok === false) { j.homing = false; fail(r.body.error); return; }
+  status = null; await poll();                                   // only a status read after the send may end the homing
+  if (job !== j) return;
+  j.homeSent = true; buttons();
+}
+$('wire').onclick = () => { if (job?.atHome) { job.atHome = false; $('result').textContent = ''; send(); } };
 $('next').onclick = () => { if (job?.waiting) send(); };
 $('batch').onclick = () => { job = null; removeBobbins(); loadBatch(); $('run').disabled = false; $('run').click(); };
 $('stop').onclick = () => command('stop');
@@ -291,7 +320,7 @@ $('rst').onclick = async () => { jog.on = false; jog.task = null; machine.reset(
 
 /** A button of the Setup tab's manual moves: 'run' | 'home' | 'reset-home' | 'save-home' | 'stop'. */
 async function command(kind) {
-  if (kind === 'stop') { await post('/api/stop'); if (job) { job.live = false; job.waiting = false; } buttons(); return; }
+  if (kind === 'stop') { await post('/api/stop'); if (job) { job.live = false; job.waiting = false; job.atHome = false; job.homeSent = false; } buttons(); return; }
   if (job?.live) { setupUi.note('A winding run is in progress: end it on the Firmware testing tab first.'); return; }
   if (kind !== 'save-home') { job = null; removeBobbins(); jog.on = false; manual = { baseN: Math.max(0, TL.t.length - 1) }; $('jumps').hidden = true; $('result').textContent = ''; }
   const r = await post('/api/' + kind, kind === 'save-home' ? undefined : config);
@@ -362,6 +391,9 @@ async function tick() {
       if (job?.live && job.sent) {
         if (!job.fitted && carriage && s.state === 'running' && s.cmd !== 'boot') { fitBobbins(); job.fitted = true; play.playing = true; }   // simulation is running: fit the bobbins
         if (s.state === 'ready' && s.result || s.state === 'error' || s.state === 'stopped') stepDone(s);
+      } else if (job?.live && job.homeSent) {
+        if (s.state === 'ready' && s.atHome) { job.homeSent = false; job.homing = false; job.atHome = true; note('<div class="ok">✓ homed</div><div>Attach the wire to the bobbin, then press "Wire attached" to start winding.</div>'); buttons(); }
+        else if (s.state === 'error' || s.state === 'stopped' || (s.state === 'ready' && !s.atHome)) { job.homeSent = false; job.homing = false; fail(s.error || (s.sim?.failures || []).join('; ') || 'homing did not finish'); }
       } else if (!job && prevState) {
         if (s.state === 'running' && prevState !== 'running') { play.playing = true; play.t = TL.t.at(-1) ?? 0; }   // follow the live machine
         if (prevState === 'running' && s.state !== 'running' && s.cmd !== 'boot' || s.state !== prevState && ['error', 'stopped'].includes(s.state)) manualDone(s);
