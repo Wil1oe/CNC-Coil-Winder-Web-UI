@@ -8,6 +8,7 @@ export const DEFAULT_FORCE = {
   core: 'air', coreRadiusMm: 3.9, coreLengthMm: null, mur: 200, bsat: 1.6,          // coreLength null = bobbin length incl. flanges
   boreMm: 4, pieceRadiusMm: 3.8, pieceLengthMm: 25, plateRadiusMm: 20, plateThickMm: 4, br: 1.32, polarity: 1,
   distanceMm: 2,                                                                    // bobbin end face -> near end of the piece (< 0: inside)
+  halbachWMm: 6, halbachHMm: 6, halbachDMm: 20, offsetMm: -6,                       // block width, thickness, depth; coil position across the array
 };
 export const FLANGE_MM = END;                     // the bobbin's face is the outside of its clamp
 
@@ -78,6 +79,48 @@ export function coilLoops(el, I, nz = 24, nr = 12) {
 }
 const mirror = (loops, plane) => loops.map((l) => ({ a: l.a, z: 2 * plane - l.z, I: l.I }));   // image in a high-permeability plate
 
+// ---------------------------------------------------------------- one repeating unit of a Halbach array
+/** Magnetisation of the five blocks, along the array (x) and along the coil axis (z, + away from the coil). Turning this way round
+ *  puts the strong field on the coil's side. */
+export const HALBACH = [[1, 0], [0, -1], [-1, 0], [0, 1], [1, 0]];
+/** H/sigma of a uniformly charged rectangle |v| < a, |w| < b in the plane u = 0, at (u, v, w): [normal, along v, along w]. */
+function charged(u, v, w, a, b) {
+  let hu = 0, hv = 0, hw = 0;
+  const ln = (t, R, rest) => Math.log(Math.max(1e-30, t >= 0 ? t + R : rest / (R - t)));       // ln(t + R), stable for t < 0
+  for (const i of [1, -1]) for (const j of [1, -1]) {
+    const X = v + i * a, Y = w + j * b, R = Math.hypot(u, X, Y), s = i * j;
+    if (u) hu += s * Math.atan(X * Y / (u * R));
+    hv -= s * ln(Y, R, u * u + X * X); hw -= s * ln(X, R, u * u + Y * Y);
+  }
+  return [hu / (4 * Math.PI), hv / (4 * Math.PI), hw / (4 * Math.PI)];
+}
+/** B (T) outside a block {x, y, z (centre), w, d, h (full sizes), mx, mz (A/m)}, metres. */
+export function blockField(k, x, y, z) {
+  let bx = 0, by = 0, bz = 0;
+  const px = x - k.x, py = y - k.y, pz = z - k.z;
+  for (const s of [1, -1]) {                                       // the two pole faces carry charge +M and -M
+    if (k.mx) { const [u, v, w] = charged(px - s * k.w / 2, py, pz, k.d / 2, k.h / 2); bx += s * k.mx * u; by += s * k.mx * v; bz += s * k.mx * w; }
+    if (k.mz) { const [u, v, w] = charged(pz - s * k.h / 2, px, py, k.w / 2, k.d / 2); bz += s * k.mz * u; bx += s * k.mz * v; by += s * k.mz * w; }
+  }
+  return [MU0 * bx, MU0 * by, MU0 * bz];
+}
+/** The blocks in the coil's frame: near face at z = near, the unit's middle at x = -offset. */
+export function halbachBlocks(p, near) {
+  const w = p.halbachWMm / 1000, h = p.halbachHMm / 1000, d = p.halbachDMm / 1000, M = p.br / MU0;
+  return HALBACH.map(([mx, mz], i) => ({ x: (i - 2) * w - p.offsetMm / 1000, y: 0, z: near + h / 2, w, d, h, mx: mx * M, mz: mz * M }));
+}
+/** Lorentz force (N) on current loops round the z axis from the blocks: [across (x), along the axis (z)]. */
+export function loopForce(loops, blocks, n = 24) {
+  let fx = 0, fz = 0;
+  for (const L of loops) for (let i = 0; i < n; i++) {
+    const t = 2 * Math.PI * (i + 0.5) / n, c = Math.cos(t), sn = Math.sin(t), ds = L.I * L.a * 2 * Math.PI / n;
+    let bx = 0, by = 0, bz = 0;
+    for (const k of blocks) { const b = blockField(k, L.a * c, L.a * sn, L.z); bx += b[0]; by += b[1]; bz += b[2]; }
+    fx += ds * c * bz; fz -= ds * (c * bx + sn * by);
+  }
+  return [fx, fz];
+}
+
 /** Force (N, + pushes the piece away from the coil) with the piece's near end `distanceMm` from the bobbin end face.
  *  Also returns the loops that make the field, for drawing. fine = more sample points. */
 export function solve(design, p, distanceMm, fine = false) {
@@ -85,7 +128,7 @@ export function solve(design, p, distanceMm, fine = false) {
   if (!el) return null;
   const coil = coilLoops(el, el.I, fine ? 30 : 14, fine ? 12 : 6), face = el.faceZ / 1000, near = face + distanceMm / 1000, notes = [];
   const coreLen = (p.coreLengthMm || 2 * el.faceZ) / 1000, coreR = p.coreRadiusMm / 1000;
-  const plane = p.target === 'plate' ? near : null;
+  const plane = p.target === 'plate' ? near : p.target === 'backed' ? near + p.pieceLengthMm / 1000 : null;   // iron face
   let core = [];
   if (p.core === 'iron') {
     const src = plane === null ? coil : [...coil, ...mirror(coil, plane)];
@@ -94,8 +137,21 @@ export function solve(design, p, distanceMm, fine = false) {
     if (m.saturated) notes.push('the core is saturated');
   }
   const source = [...coil, ...core];
-  let force = 0, piece = [], saturated = false, images = [];
-  if (p.target === 'plate') {
+  let force = 0, side = 0, piece = [], saturated = false, images = [], blocks = [];
+  if (p.target === 'halbach') {
+    blocks = halbachBlocks(p, near);
+    const [fx, fz] = loopForce(source, blocks, fine ? 36 : 24);
+    side = fx; force = -fz;                                        // side: on the coil; force: on the array
+  } else if (p.target === 'backed') {
+    // magnet on a plate of iron: the plate acts as mirror images of the magnet and of the coil (method of images)
+    const a = p.pieceRadiusMm / 1000, len = p.pieceLengthMm / 1000, n = fine ? 30 : 14;
+    piece = sheet(a, near, plane, p.polarity * p.br / MU0 * len, n);
+    images = mirror([...piece, ...source], plane);
+    const outside = [...piece, ...images];
+    for (const L of source) force += L.I * 2 * Math.PI * L.a * field(outside, L.a, L.z)[0];
+    const inPlate = Math.abs(faceB([...piece, ...mirror(piece, plane)], a, plane)) * a / (2 * p.plateThickMm / 1000);
+    if (inPlate > p.bsat) { saturated = true; notes.push(`the plate is too thin to carry the magnet's flux (about ${inPlate.toFixed(1)} T in it): make it thicker`); }
+  } else if (p.target === 'plate') {
     images = mirror(source, plane);
     for (const L of source) force += -L.I * 2 * Math.PI * L.a * field(images, L.a, L.z)[0];     // axial force on each loop, reversed onto the plate
     force = -Math.abs(force);
@@ -111,20 +167,25 @@ export function solve(design, p, distanceMm, fine = false) {
     force = M * Math.PI * a * a * (faceB(source, a, z1) - faceB(source, a, z0));
     piece = sheet(a, z0, z1, M * (z1 - z0), fine ? 30 : 14);
   }
-  return { force, el, loops: [...source, ...piece, ...images], notes, saturated, z0: near };
+  return { force, side, el, loops: [...source, ...piece, ...images], blocks, notes, saturated, z0: near };
 }
 /** Nearest the piece can physically get (mm, relative to the bobbin end face). */
 export function minDistance(design, p) {
   const el = coilElectrics(design, p);
-  if (!el || p.target === 'plate') return 0;
+  if (!el || p.target === 'plate' || p.target === 'halbach') return 0;
   const coreEnd = p.core === 'iron' ? Math.max(0, (p.coreLengthMm || 2 * el.faceZ) / 2 - el.faceZ) : null;
   if (coreEnd !== null) return coreEnd;                                    // cannot enter a bore filled by the core
   if (p.pieceRadiusMm > p.boreMm) return 0;                                // too wide for the bore
-  return -(2 * el.faceZ + p.pieceLengthMm) / 2;                            // to the middle of the coil
+  const middle = -(2 * el.faceZ + p.pieceLengthMm) / 2;
+  return p.target === 'backed' ? Math.max(middle, -p.pieceLengthMm) : middle;   // the plate stops at the bobbin
 }
 export function forceCurve(design, p, maxMm = 25, points = 48) {
   const lo = minDistance(design, p);
   return Array.from({ length: points }, (_, i) => { const d = lo + (maxMm - lo) * i / (points - 1); return { d, f: solve(design, p, d).force }; });
+}
+/** Sideways force on the coil against its position across the array (Halbach only). */
+export function sideCurve(design, p, halfMm, points = 48) {
+  return Array.from({ length: points }, (_, i) => { const d = -halfMm + 2 * halfMm * i / (points - 1); return { d, f: solve(design, { ...p, offsetMm: d }, p.distanceMm).side }; });
 }
 export function inductance(el, p) {
   if (p.core !== 'iron') return el.Lair;

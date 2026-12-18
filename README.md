@@ -74,10 +74,18 @@ by default). Set them on
 any ancestor to restyle the components.
 
 ## Force tab
-A rough estimate for the selected bobbin: force on an iron plunger, iron plate or permanent magnet (or just the field), with a
-cut-away showing field lines and a force-versus-distance graph. Inputs: supply voltage and current limit, air or iron core, piece
-size, iron permeability and saturation. Every turn is a circular loop (polygons use the radius with the same perimeter). Air-core
-and magnet results are the most reliable; with iron, expect errors of tens of percent.
+A rough estimate for the selected bobbin, with a cut-away showing field lines and force graphs. The other piece can be:
+
+* an iron plunger, an iron plate or a permanent magnet (or nothing: just the field);
+* **a magnet on an iron plate:** a disc magnet with a round back plate on the far side. The plate is treated as a mirror, which
+  assumes it is wide and thick enough; the page warns when the magnet's flux would saturate it;
+* **a Halbach array unit:** five block magnets forming one turn of the pattern, strong side toward the coil. It shows both the
+  force along the coil axis (against gap) and the sideways force on the coil (against its position across the array). Drag the
+  coil in the drawing, or click a graph.
+
+Inputs: supply voltage and current limit, air or iron core, piece or block sizes, magnet remanence, iron permeability and
+saturation. Every turn is a circular loop (polygons use the radius with the same perimeter). Block magnets use the exact field of
+a uniformly magnetised cuboid. Air-core and magnet results are the most reliable; with iron, expect errors of tens of percent.
 
 ## What the firmware gets
 One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART frame). The wire speed is held constant by

@@ -145,6 +145,43 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
   const air = F.solve(d, { ...Q, target: 'plate' }, 1).force, iron = F.solve(d, { ...Q, target: 'plate', core: 'iron' }, 1).force;
   assert.ok(air < 0 && iron < air, 'plate is attracted, more with an iron core');
   assert.ok(Math.abs(el.R - F.RHO_CU * el.lengthM / (Math.PI * (el.bare / 2000) ** 2)) < 1e-9 && el.I <= Q.ampLimit);
+  // the magnet with no plate, by forces on the coil, agrees with the pole model used for a bare magnet
+  {
+    const N = { ...P, target: 'magnet', pieceRadiusMm: 5, pieceLengthMm: 10 }, bare = F.solve(d, N, 5, true);
+    const near = (bare.el.faceZ + 5) / 1000, sheetLoops = F.sheet(0.005, near, near + 0.01, N.br / F.MU0 * 0.01, 30);
+    const coil = F.coilLoops(bare.el, bare.el.I, 30, 12), lorentz = coil.reduce((t, L) => t + L.I * 2 * Math.PI * L.a * F.field(sheetLoops, L.a, L.z)[0], 0);
+    assert.ok(Math.abs(lorentz / bare.force - 1) < 0.03, `reciprocity ${lorentz} vs ${bare.force}`);
+    const backed = F.solve(d, { ...N, target: 'backed', plateRadiusMm: 15, plateThickMm: 4 }, 5, true);
+    assert.ok(Math.sign(backed.force) === Math.sign(bare.force) && Math.abs(backed.force) > Math.abs(bare.force), `back iron strengthens ${backed.force} vs ${bare.force}`);
+    assert.ok(F.solve(d, { ...N, target: 'backed', plateRadiusMm: 15, plateThickMm: 0.5 }, 5).notes.some((n) => /thin/.test(n)), 'thin plate warns');
+    assert.ok(F.solve(d, { ...N, target: 'backed', plateRadiusMm: 15, plateThickMm: 4, volts: 1e-9 }, 2).force > -1e-6, 'no current, (almost) no force');
+  }
+  // one repeating unit of a Halbach array
+  {
+    const H = { ...P, target: 'halbach', br: 1.2, halbachWMm: 6, halbachHMm: 6, halbachDMm: 20, offsetMm: 0 };
+    const blocks = F.halbachBlocks(H, 0);
+    const mag = (x, z) => Math.hypot(...blocks.map((k) => F.blockField(k, x, 0, z)).reduce((t, b) => t.map((v, i) => v + b[i]), [0, 0, 0]));
+    const xs = Array.from({ length: 21 }, (_, i) => -0.009 + i * 0.0009), strong = xs.reduce((t, x) => t + mag(x, -0.003), 0), weak = xs.reduce((t, x) => t + mag(x, 0.009), 0);
+    assert.ok(strong > 2 * weak, `strong side faces the coil: ${strong / weak}`);
+    // a block agrees with its surface-current cylinder far away (dipole), and its field has no divergence
+    const k = { x: 0, y: 0, z: 0, w: 0.004, d: 0.004, h: 0.004, mx: 0, mz: 1e6 }, far = F.blockField(k, 0, 0, 0.1)[2], m = 1e6 * 0.004 ** 3;
+    assert.ok(Math.abs(far / (F.MU0 * m / (2 * Math.PI * 0.1 ** 3)) - 1) < 0.01, 'dipole limit of a block');
+    const h = 1e-6, at = [0.003, 0.002, -0.005], div = [0, 1, 2].reduce((t, i) => { const a = [...at], b = [...at]; a[i] += h; b[i] -= h; return t + (F.blockField(k, ...a)[i] - F.blockField(k, ...b)[i]) / (2 * h); }, 0);
+    assert.ok(Math.abs(div) < 1e-3, 'div B ' + div);
+    // same answer for the sideways-magnetised faces
+    const kx = { ...k, mx: 1e6, mz: 0 };
+    assert.ok(Math.abs(F.blockField(kx, 0.1, 0, 0)[0] / far - 1) < 0.01);
+    const centre = F.solve(d, H, 2), left = F.solve(d, { ...H, offsetMm: -6 }, 2), right = F.solve(d, { ...H, offsetMm: 6 }, 2);
+    assert.ok(Math.abs(centre.force) < 1e-3 * Math.abs(left.force), 'no push under the sideways middle block');
+    assert.ok(Math.abs(left.force + right.force) < 1e-6 * Math.abs(left.force) + 1e-12 && Math.abs(left.side - right.side) < 1e-6 * Math.abs(left.side) + 1e-12, 'mirror symmetry');
+    assert.ok(Math.abs(centre.side) > 0);
+    // both forces agree with force = current x change of the magnets' flux through the coil (virtual work)
+    const loop = [{ a: 0.008, z: 0, I: 1 }], three = F.halbachBlocks({ ...H, offsetMm: -2 }, 0.004);
+    const flux = (dx, dz) => { let sum = 0; const nr = 60, nt = 120; for (let i = 0; i < nr; i++) for (let j = 0; j < nt; j++) { const r = 0.008 * (i + 0.5) / nr, t = 2 * Math.PI * (j + 0.5) / nt; for (const k of three) sum += F.blockField(k, dx + r * Math.cos(t), r * Math.sin(t), dz)[2] * r * (0.008 / nr) * (2 * Math.PI / nt); } return sum; };
+    const e = 1e-5, [fx, fz] = F.loopForce(loop, three, 180);
+    for (const [name, got, want] of [['across', fx, (flux(e, 0) - flux(-e, 0)) / (2 * e)], ['along', fz, (flux(0, e) - flux(0, -e)) / (2 * e)]]) assert.ok(Math.abs(got / want - 1) < 0.01, `${name}: ${got} vs ${want}`);
+    console.log(`halbach ok: strong/weak side ${(strong / weak).toFixed(1)}, push ${left.force.toExponential(2)} N, sideways ${centre.side.toExponential(2)} N`);
+  }
   console.log(`force ok: plunger ${F.solve(d, Q, 0).force.toExponential(2)} N, plate air/iron ${air.toExponential(2)}/${iron.toExponential(2)} N`);
 }
 console.log('coil designer tests passed');
