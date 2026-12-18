@@ -93,6 +93,22 @@ Inputs: supply voltage and current limit, air or iron core, piece or block sizes
 saturation. Every turn is a circular loop (polygons use the radius with the same perimeter). Block magnets use the exact field of
 a uniformly magnetised cuboid. Air-core and magnet results are the most reliable; with iron, expect errors of tens of percent.
 
+## Motor design tab
+
+A rough three-phase brushless motor where every stator coil is the selected bobbin.
+
+* **Flux:** axial (one or two magnet discs beside the coils) or normal (radial), as an outrunner or inrunner.
+* **Magnets:** a continuous Halbach ring or alternating N-S. You give the radius and magnet width; a whole number of periods is
+  fitted round the circle.
+* **Coils sit on:** air (coreless) or iron teeth.
+* **Drive:** three-phase AC locked to the back-EMF, with phase advance, or constant current in one coil.
+* **Results:** torque and ripple, back-EMF, KV, the winding order of the coils, current the supply can drive at that speed, copper
+  loss, and the force across the gap.
+
+The magnets are exact cuboids round the real circle; the flux through one coil gives torque, force and back-EMF. It leaves out
+eddy and iron losses, coupling between coils and cogging, and iron teeth are handled by a mirror-image approximation, so treat
+those figures as the roughest.
+
 ## What the firmware gets
 One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART frame). The wire speed is held constant by
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.

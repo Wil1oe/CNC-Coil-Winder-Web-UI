@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './coil-bobbins.js';
 import './coil-force.js';
+import './coil-motor.js';
 import { cadRun, download } from './cad.js';
 import { themeValue } from './theme.js';
 import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitControls.js';
@@ -11,11 +12,13 @@ import { sequenceHeader, outline, END, FLANGE, CLAMP, ROD_LENGTH_MM, REACH_MM, R
 
 const $ = (id) => document.getElementById(id);
 // the design lives in <coil-bobbins>; the page follows it
-const bobbinsUi = document.querySelector('coil-bobbins'), forceUi = document.querySelector('coil-force');
+const bobbinsUi = document.querySelector('coil-bobbins'), forceUi = document.querySelector('coil-force'), motorUi = document.querySelector('coil-motor');
 let settings = null, seq = null, status = null;
 
-for (const [id, on] of [['tabWind', false], ['tabForce', true]]) $(id).onclick = () => {
-  document.body.classList.toggle('force', on); forceUi.hidden = !on; $('tabForce').classList.toggle('sel', on); $('tabWind').classList.toggle('sel', !on);
+const TABS = { tabWind: '', tabForce: 'force', tabMotor: 'motor' };
+for (const [id, mode] of Object.entries(TABS)) $(id).onclick = () => {
+  for (const [other, m] of Object.entries(TABS)) { $(other).classList.toggle('sel', other === id); if (m) document.body.classList.toggle(m, m === mode); }
+  forceUi.hidden = mode !== 'force'; motorUi.hidden = mode !== 'motor';
 };
 $('runMode').value = localStorage.coilRunMode || 'all';
 $('runMode').onchange = () => { localStorage.coilRunMode = $('runMode').value; };
@@ -26,6 +29,7 @@ const machineKey = () => [settings.rodLengthMm, settings.railStartMm, settings.r
 function changed(e) {
   ({ settings, sequence: seq } = e);
   forceUi.design = e.design;
+  motorUi.design = e.design;
   if (!seq.errors.some((m) => /rod|reach|rail/.test(m))) { fitMachine(); if (fitted3d !== machineKey()) { fitted3d = machineKey(); framed = false; } }
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
   $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
@@ -69,7 +73,7 @@ const maximise = (on) => { viewEl.parentElement.classList.toggle('max', on); $('
 $('max').onclick = () => maximise(!viewEl.parentElement.classList.contains('max'));
 $('backdrop').onclick = () => maximise(false);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') maximise(false); });
-$('tabForce').addEventListener('click', () => maximise(false));
+for (const id of ['tabForce', 'tabMotor']) $(id).addEventListener('click', () => maximise(false));
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(200, 400, 300); scene.add(dl);
 scene.add(new THREE.GridHelper(800, 40, themeValue(document.body, 'line'), themeValue(document.body, 'line')).translateY(-35).translateX(200));

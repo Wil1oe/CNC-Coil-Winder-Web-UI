@@ -205,4 +205,42 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
   }
   console.log(`force ok: plunger ${F.solve(d, Q, 0).force.toExponential(2)} N, plate air/iron ${air.toExponential(2)}/${iron.toExponential(2)} N`);
 }
+// ---------------------------------------------------------------- motor
+{
+  const M = await import('./web/motor.js'), { coilElectrics } = await import('./web/force.js'), { DEFAULT_DESIGN } = await import('./web/coil.js');
+  const design = { ...DEFAULT_DESIGN, radiusMm: 8, awg: 28, lengthMm: 8, layers: 7 };
+  const p = { ...M.DEFAULT_MOTOR, rpm: 300 }, el = coilElectrics(design, { ...p, boreMm: 4 });
+  // Halbach: the strong side faces the coil
+  const mags = M.buildMagnets(p, el), z = (el.width / 2 + p.gapMm) / 1000, back = z + (p.magnetThickMm + 2 * p.gapMm) / 1000;
+  const peakB = (h) => Math.max(...Array.from({ length: 40 }, (_, i) => Math.hypot(...M.rotorField(mags, [p.radiusMm / 1000, 0, h], i * Math.PI / 200))));
+  assert.ok(peakB(z) > 4 * peakB(back), 'strong side toward the coil');
+  // flux slope against the force on the wire: torque on the turns = -I dflux/dangle of the rotor
+  for (const magnets of ['halbach', 'alternating']) {
+    const q = { ...p, magnets }, ms = M.buildMagnets(q, el), s = M.solveMotor(design, q), pp = s.layout.pp;
+    const x = 0.7, phi = x / pp, R = q.radiusMm / 1000, NA = 36, NR = 10, NL = 10;
+    let torque = 0;
+    for (let l = 0; l < NR; l++) for (let k = 0; k < NL; k++) for (let i = 0; i < NA; i++) {
+      const a = (el.surface + (el.outer - el.surface) * (l + 0.5) / NR) / 1000, zz = (-el.width / 2 + el.width * (k + 0.5) / NL) / 1000, t = 2 * Math.PI * (i + 0.5) / NA;
+      const P = [R + a * Math.cos(t), a * Math.sin(t), zz], B = M.rotorField(ms, P, phi), ds = 2 * Math.PI * a / NA * el.turns / (NR * NL), dl = [-Math.sin(t) * ds, Math.cos(t) * ds, 0];
+      const F = [dl[1] * B[2] - dl[2] * B[1], dl[2] * B[0] - dl[0] * B[2], dl[0] * B[1] - dl[1] * B[0]];
+      torque += P[0] * F[1] - P[1] * F[0];
+    }
+    const virtual = -pp * M.slope(s.flux, x);
+    assert.ok(Math.abs(torque - virtual) < 0.04 * Math.abs(virtual), `${magnets}: force ${torque} against flux slope ${virtual}`);
+  }
+  // a balanced winding, a steady torque, and power that adds up
+  const s = M.solveMotor(design, p);
+  assert.ok(s.balanced && s.torque > 0 && s.ripple < 0.05, `torque ${s.torque} ripple ${s.ripple}`);
+  assert.deepEqual([0, 1, 2].map((j) => s.plan.filter((c) => c.phase === j).length), [4, 4, 4]);
+  const inPower = 1.5 * s.I * s.emfPeak;
+  assert.ok(Math.abs(inPower - s.mech) < 0.03 * s.mech, `electrical ${inPower} against mechanical ${s.mech}`);
+  assert.ok(Math.abs(M.solveMotor(design, { ...p, advanceDeg: 60 }).torque / s.torque - 0.5) < 0.05, 'phase advance');
+  assert.ok(M.solveMotor(design, { ...p, rpm: 1e5 }).I === 0, 'no current above the supply');
+  assert.ok(M.solveMotor(design, { ...p, coils: 10 }).errors.length === 1);
+  for (const o of [{ discs: 2 }, { stator: 'iron' }, { type: 'radial' }, { type: 'radial', rotor: 'inrunner' }, { drive: 'dc' }]) {
+    const r = M.solveMotor(design, { ...p, ...o });
+    assert.ok(!r.errors.length && r.emfPeak > 0 && Number.isFinite(r.axialPeak), JSON.stringify(o));
+  }
+  console.log(`motor ok: ${(s.torque * 1000).toFixed(1)} mNm, ${s.kv.toFixed(0)} rpm/V`);
+}
 console.log('coil designer tests passed');

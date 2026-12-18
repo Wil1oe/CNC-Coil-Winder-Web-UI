@@ -9,7 +9,7 @@
     background:var(--coil-bg);color:var(--coil-text);font:var(--coil-font)}
   #bar{grid-area:bar;display:flex;align-items:stretch;gap:6px;padding:0 24px;background:var(--coil-panel);border-bottom:1px solid var(--coil-line)}
   #bar b{align-self:center;font-size:17px;margin-right:36px;color:var(--coil-accent)}
-  #bar button{width:120px;margin:0;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0} #bar button.sel{border-bottom-color:var(--coil-accent);font-weight:600}
+  #bar button{width:130px;margin:0;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0} #bar button.sel{border-bottom-color:var(--coil-accent);font-weight:600}
   coil-bobbins{grid-area:bob;overflow:auto;padding:16px 20px;min-width:0}
   /* everything on the right is for testing the firmware, not for designing: framed and labelled as such */
   #test{grid-area:test;display:flex;flex-direction:column;min-height:0;margin:16px 16px 16px 0;border:2px dashed var(--coil-muted);border-radius:8px;overflow:hidden;
@@ -34,18 +34,22 @@
   .hint{color:var(--coil-muted)}
   coil-force{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
   body.force{grid-template-columns:340px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob force'}
+  coil-motor{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
+  body.motor{grid-template-columns:340px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob force'}
+  body.motor #test{display:none}
+  body.motor coil-bobbins::part(coil),body.motor coil-bobbins::part(winding),body.motor coil-bobbins::part(machine){display:none}
   body.force #test{display:none}
   body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine){display:none}
   .err{color:var(--coil-err)} .warn{color:var(--coil-warn)} .ok{color:var(--coil-ok)}
   pre{background:var(--coil-panel);border:1px solid var(--coil-line);padding:8px;border-radius:var(--coil-radius);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
   progress{width:100%}
-  @media(max-width:1100px){body,body.force{grid-template-columns:minmax(0,1fr);height:auto}
-    body{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'test'} body.force{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'force'}
+  @media(max-width:1100px){body,body.force,body.motor{grid-template-columns:minmax(0,1fr);height:auto}
+    body{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'test'} body.force,body.motor{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'force'}
     #test{margin:0 16px 16px}}
 </style>
 </head>
 <body>
-<header id="bar"><b>◎ Coil designer</b><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button></header>
+<header id="bar"><b>◎ Coil designer</b><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button><button id="tabMotor">Motor design</button></header>
 <coil-bobbins></coil-bobbins>
 <div id="backdrop" hidden></div>
 <div id="test">
@@ -74,6 +78,7 @@
 </aside>
 </div>
 <coil-force hidden></coil-force>
+<coil-motor hidden></coil-motor>
 <script type="importmap">{"imports":{"three":"/sim/vendor/three/build/three.module.js"}}</script>
 <script type="module" src="app.js"></script>
 </body>
