@@ -1,9 +1,10 @@
 {
-  "name": "coil-designer",
+  "name": "coil-winder",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "sim": "node server.mjs --sim",
     "test": "node test.mjs && node test_cad.mjs"
   },
   "dependencies": {

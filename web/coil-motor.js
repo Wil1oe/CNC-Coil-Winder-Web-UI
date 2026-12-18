@@ -102,6 +102,7 @@ class CoilMotor extends HTMLElement {
   }
   disconnectedCallback() { cancelAnimationFrame(this.#frame); }
   get design() { return { ...this.#design }; }
+  set exportLabel(text) { this.#$('simulate').textContent = text; }
   set design(d) {
     const next = { ...DEFAULT_DESIGN, ...d };
     if (JSON.stringify(next) === JSON.stringify(this.#design)) return;

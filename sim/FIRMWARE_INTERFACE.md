@@ -38,7 +38,7 @@ Each axis move is: S-curve acceleration, constant velocity, S-curve deceleration
 | `fw_reply_t` (packed, 22 bytes) | `u16 flags, u32 span_steps, carriage_steps_done, spindle_steps_done, carriage_steps_expected, spindle_steps_expected` |
 
 ### Whole coils: `coil_profile_t` (command `'W'`)
-Sent by the coil designer (a separate project) through `POST /api/wind`.
+Sent by the app through `POST /api/wind`.
 Fields: `timer_hz, spindle_dir, accel[], decel[], velocity_um_s, radius_um, wire_diameter_um, layer_count, turns_per_layer,
 steps_per_rev, carriage_steps_per_mm, start_offset_steps, offset_sps`.
 After HOME the carriage moves `start_offset_steps` away from the motors, then winds: the carriage is geared to the spindle

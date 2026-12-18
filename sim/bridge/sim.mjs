@@ -1,27 +1,20 @@
-// One process for the whole live setup:
-//   - unix socket for the patched QEMU pin bridge (authoritative machine model lives here)
+// The simulator behind the app's `--sim` flag:
+//   - unix socket for the patched QEMU pin bridge (the authoritative machine model lives here)
 //   - records a TIMELINE of machine states stamped with QEMU virtual time, so the run can go as fast as the host allows
-//     and the viewer replays it at any speed (pause / scrub / slow motion)
-//   - HTTP: static web/, POST /api/config, POST /api/reset, GET /api/timeline?from=N
-//   node bridge/server.mjs [sock=pb.sock] [port=8731] [--exit-on-disconnect] [--load run.json] [--save run.json]
-import http from 'node:http';
+//     and the page replays it at any speed (pause / scrub / slow motion)
+//   - the /api/ requests that build, boot and command the firmware
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './pinbridge.mjs';
 import { DEFAULT_CONFIG, moveRail, EXTRUSION_MM } from '../web/model.js';
 import { createRunner, discoverFirmwares } from './runner.mjs';
-import { deriveFirmware } from '../web/fwconfig.js';
 
-const argv = process.argv.slice(2);
-const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
-const pos = argv.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--load', '--save'].includes(argv[i - 1])));
+/** -> { handle(req, res, url): answers one /api/ request, stop(): ends a running session } */
+export function createSimulator({ sock, token = '', saveFile = null, loadFile = null } = {}) {
 const simDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 fs.mkdirSync(path.join(simDir, 'runs'), { recursive: true });
-const sock = pos[0] || path.join(simDir, 'runs', 'pb.sock'), port = +pos[1] || 8731, exitOnDisc = argv.includes('--exit-on-disconnect');
-const loadFile = opt('--load'), saveFile = opt('--save') || path.join(simDir, 'runs', 'last.json'), host = opt('--host') || '0.0.0.0', token = process.env.COIL_TOKEN || '';
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.json': 'application/json' };
+sock ||= path.join(simDir, 'runs', 'pb.sock');
 
 const SAMPLE_NS = 2e6;                                   // one timeline sample per 2 ms of virtual time
 const log = process.env.PB_LOG ? +process.env.PB_LOG : 0;
@@ -54,7 +47,6 @@ function finish() {
   qemuConnected = false; done = true; sample(lastT, m, true);
   const r = summary(); console.log('QEMU disconnected. RESULT ' + JSON.stringify(r) + `  (sim ran at ${(r.simSeconds / Math.max(r.wallSeconds, 0.001)).toFixed(2)}x real time)`);
   if (saveFile) fs.writeFileSync(saveFile, JSON.stringify({ runId, TL, failAt, summary: r, failures: m.failures, warnings: m.warnings, cfg }));
-  if (exitOnDisc) process.exit(m.crashed ? 2 : 0);
 }
 bridge.server.on('connection', (c) => { newRun(); qemuConnected = true; c.on('close', finish); });
 runWallStart = Date.now();
@@ -71,10 +63,9 @@ const runner = createRunner({
   },
   getProgress: () => { const mech = cfg.mech; return { presses: { ...presses }, carriageMm: m.carriageMm, spindleDeg: m.spindleDeg, spindleTurns: Math.abs(m.spindleDeg) / 360, homeFrac: (mech.startMm - m.carriageMm) / Math.max(1, mech.startMm - mech.nearTripMm) }; },
 });
-const readBody = (req) => new Promise((res) => { let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => res(b)); });
+const readBody = (req) => new Promise((res) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 2e6) req.destroy(); }); req.on('end', () => res(b)); });
 const authed = (req, res) => { if (!token || req.headers['x-token'] === token) return true; res.writeHead(401).end('token required'); return false; };
-http.createServer(async (req, res) => {
-  const u = new URL(req.url, 'http://x');
+async function handle(req, res, u) {
   if (u.pathname === '/api/timeline') {
     const from = Math.max(0, +u.searchParams.get('from') || 0), clientRun = +u.searchParams.get('run') || 0;
     const f = clientRun === runId ? from : 0;           // a new run started: resend from the beginning
@@ -99,13 +90,7 @@ http.createServer(async (req, res) => {
     let c; try { c = JSON.parse(await readBody(req)); if (!c || !Array.isArray(c.wires) || !c.mech) throw 0; } catch { json(400, { ok: false, error: 'bad config JSON' }); return; }
     const r = await runner.command(u.pathname === '/api/home' ? 'home' : u.pathname === '/api/reset-home' ? 'reset' : 'run', c); json(r.ok ? 200 : r.status, r); return;
   }
-  if (u.pathname === '/api/machine') {                    // what a coil designer needs to build structs for the current wiring
-    const d = deriveFirmware(cfg);
-    if (d.errors.length) { json(409, { ok: false, error: d.errors.join('; ') }); return; }
-    json(200, { ok: true, timer_hz: d.defs.TIMER_HZ, mp_max: d.defs.MP_MAX, steps_per_rev: d.defs.FULL_STEPS_REV * d.defs.S_MICROSTEPS,
-      carriage_steps_per_mm: d.defs.FULL_STEPS_REV * d.defs.C_MICROSTEPS * 1000 / d.defs.LEAD_UM, homed_steps: runner.status().homed?.cap ?? null }); return;
-  }
-  if ((u.pathname === '/api/wind' || u.pathname === '/api/move') && req.method === 'POST') {       // used by the coil designer's connector; runs on the current wiring
+  if ((u.pathname === '/api/wind' || u.pathname === '/api/move') && req.method === 'POST') {       // a coil or a carriage move from the designer; runs on the current wiring
     if (!authed(req, res)) return;
     const mv = u.pathname === '/api/move';
     let b; try { b = JSON.parse(await readBody(req)); if (!(mv ? b?.move : b?.coil)) throw 0; } catch { json(400, { ok: false, error: mv ? 'expected {"move": {...}}' : 'expected {"coil": {...}}' }); return; }
@@ -126,7 +111,7 @@ http.createServer(async (req, res) => {
   if (u.pathname === '/api/save-home' && req.method === 'POST') { if (!authed(req, res)) return; const r = runner.saveHome(); json(r.ok ? 200 : r.status, r); return; }
   if (u.pathname === '/api/stop' && req.method === 'POST') { if (!authed(req, res)) return; json(200, { ok: runner.stop() }); return; }
   if (u.pathname === '/api/reset' && req.method === 'POST') { if (runner.busy()) { res.writeHead(409).end('busy'); return; } newRun(); res.writeHead(200).end('ok'); return; }
-  const p = path.normalize(path.join(root, decodeURIComponent(u.pathname.replace(/\/$/, '/index.html'))));
-  if (!p.startsWith(root) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404).end('not found'); return; }
-  res.writeHead(200, { 'content-type': types[path.extname(p)] || 'application/octet-stream' }); fs.createReadStream(p).pipe(res);
-}).listen(port, host, () => console.log(`viewer: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}/  (listening on ${host})   qemu pin bridge socket: ${sock}`));
+  res.writeHead(404).end('not found');
+}
+return { handle, stop: () => { runner.stop(); } };
+}

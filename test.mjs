@@ -1,5 +1,5 @@
 // End-to-end without QEMU: design -> struct -> frame -> reference firmware logic on the PC -> machine model.
-// Needs the simulator next door (SIM_DIR, default ../sim) and gcc.
+// Needs the simulator next door (SIM_DIR, default ./sim) and gcc.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildCoil, outline, perimeterMm, sequenceHeader, DEFAULT_DESIGN } from './web/coil.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), sim = path.resolve(process.env.SIM_DIR || path.join(here, '..', 'sim'));
+const here = path.dirname(fileURLToPath(import.meta.url)), sim = path.resolve(process.env.SIM_DIR || path.join(here, 'sim'));
 const { sCurveSteps, buildWindFrame, buildHome, buildHomeFrame, validateCoil, crc32 } = await import(path.join(sim, 'web/scurve.js'));
 const { Machine, DEFAULT_CONFIG } = await import(path.join(sim, 'web/model.js'));
 const { deriveFirmware } = await import(path.join(sim, 'web/fwconfig.js'));

@@ -5,6 +5,7 @@
 //
 // Properties: machine (the firmware's {timer_hz, mp_max, steps_per_rev, carriage_steps_per_mm}), settings (all inputs; read or
 //   assign), sequence (result of buildSequence), selected (bobbin number from 0), design (the selected bobbin).
+//             exportLabel (set: the text of the export button).
 // Events:     'coil-change', after any change. detail: {settings, sequence, selected, design}.
 //             'coil-simulate', from the "Export to simulator" button, same detail. part=simulate is the button.
 // Attribute:  storage-key - localStorage key the inputs are kept in (default 'coilJob').
@@ -38,7 +39,7 @@ const CSS = `
 `;
 
 const HTML = `
-  <div class="layout">
+  <div class="layout" part="layout">
   <section part="shaft" id="s-shaft">
   <h2>Bobbins on the shaft</h2>
   <div class="toolbar">
@@ -126,6 +127,7 @@ class CoilBobbins extends HTMLElement {
     this.#wire(); this.#fill(); this.#rebuild();
   }
 
+  set exportLabel(text) { this.#$('simulate').textContent = text; }
   get machine() { return this.#machine; }
   set machine(m) { this.#machine = m; if (this.#seq) this.#rebuild(); }
   get settings() { return structuredClone(this.#settings); }

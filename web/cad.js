@@ -11,7 +11,7 @@ function start() {
     data.error ? w.reject(new Error(data.error)) : w.resolve(data);
   };
   worker.onerror = (e) => {
-    for (const w of waiting.values()) w.reject(new Error('CAD library did not load (run npm install in coil-designer) ' + (e.message || '')));
+    for (const w of waiting.values()) w.reject(new Error('CAD library did not load (run npm install) ' + (e.message || '')));
     waiting.clear(); worker = null;
   };
 }

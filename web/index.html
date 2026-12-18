@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Coil designer</title>
+<title>Coil winder</title>
 <style>
   *{box-sizing:border-box} [hidden]{display:none!important}
   body{margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:56px auto minmax(0,1fr);grid-template-areas:'bar' 'sub' 'bob';height:100vh;
@@ -39,34 +39,47 @@
   .hint{color:var(--coil-muted)}
   coil-force,coil-motor{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
   body.force,body.motor{grid-template-columns:340px minmax(0,1fr);grid-template-areas:'bar bar' 'sub sub' 'bob force'}
-  body.motor #sub,body.sim #sub,body.sim coil-bobbins{display:none}
+  machine-setup,spindle-view{grid-area:force;min-width:0;min-height:0;padding:16px 20px;overflow:auto;align-content:start}
+  body.setup{grid-template-columns:340px minmax(0,1fr);grid-template-areas:'bar bar' 'sub sub' 'bob force'}
+  body.setup coil-bobbins::part(layout){display:block}
+  body.setup coil-bobbins::part(shaft),body.setup coil-bobbins::part(coil),body.setup coil-bobbins::part(bobbin),body.setup coil-bobbins::part(winding){display:none}
+  body.view{grid-template-areas:'bar' 'sub' 'force'}
+  body.motor #sub,body.setup #sub,body.sim #sub,body.view #sub,body.sim coil-bobbins,body.view coil-bobbins{display:none}
   body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine),
   body.motor coil-bobbins::part(coil),body.motor coil-bobbins::part(winding),body.motor coil-bobbins::part(machine),
-  body.motor coil-bobbins::part(simulate){display:none}
+  body.motor coil-bobbins::part(simulate),
+  body:not(.setup):not(.motor):not(.force) coil-bobbins::part(machine){display:none}
   body.sim{grid-template-areas:'bar' 'sub' 'test'} body.sim #test{display:grid}
   .err{color:var(--coil-err)} .warn{color:var(--coil-warn)} .ok{color:var(--coil-ok)}
   pre{background:var(--coil-panel);border:1px solid var(--coil-line);padding:8px;border-radius:var(--coil-radius);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
   progress{width:100%}
+  input[type=number]{font:inherit;width:90px;text-align:right;background:var(--coil-input-bg);color:var(--coil-input-text);border:1px solid var(--coil-btn-line);border-radius:var(--coil-radius);padding:2px 4px}
+  details{margin:6px 0} summary{cursor:pointer;color:var(--coil-muted)}
+  #banner{position:absolute;left:8px;right:8px;bottom:52px;padding:8px 12px;border-radius:var(--coil-radius);font-weight:600;background:var(--coil-panel);border:2px solid currentColor}
+  #banner.fail{color:var(--coil-err)} #banner.warn{color:var(--coil-warn);font-weight:400}
+  .sw{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--coil-line);border:1px solid var(--coil-muted)}
+  .sw.on{background:var(--coil-err);animation:swflash .28s steps(1) infinite} @keyframes swflash{50%{opacity:.25}}
   @media(max-width:1100px){body{height:auto}
-    body.force,body.motor{grid-template-columns:minmax(0,1fr);grid-template-areas:'bar' 'sub' 'bob' 'force'}
+    body.force,body.motor,body.setup{grid-template-columns:minmax(0,1fr);grid-template-areas:'bar' 'sub' 'bob' 'force'}
     #test{grid-template-columns:minmax(0,1fr)} main{height:420px} aside.r{padding-left:10px}}
 </style>
 </head>
 <body>
-<header id="bar"><b>◎ Coil designer</b><button id="tabCoil" class="sel">Coil</button><button id="tabMotor">Motor design</button><button id="tabTest">Firmware testing</button></header>
+<header id="bar"><b>◎ Coil winder</b><button id="tabCoil" class="sel">Coil</button><button id="tabMotor">Motor design</button><button id="tabSetup">Setup</button><button id="tabLast">Firmware testing</button></header>
 <nav id="sub"><button id="subWind" class="sel">Winding</button><button id="subForce">Force</button></nav>
 <coil-bobbins></coil-bobbins>
 <div id="backdrop" hidden></div>
 <div id="test">
-<header><b>Firmware testing</b><span>Runs the firmware in a simulator. Not part of the final UI.</span></header>
+<header><b>Firmware testing</b><span>Runs the firmware in a simulator. Not part of the final UI. Wiring, firmware and manual moves are on the Setup tab.</span></header>
 <main>
   <div id="view"></div>
   <button id="reset" title="Back to the starting view">Reset view</button>
   <button id="max" title="Enlarge the 3D view">⤢</button>
   <div id="hud">Loading model…</div>
+  <div id="banner" hidden></div>
   <div id="player">
     <button id="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="time">no run yet</span>
-    <select id="speed"><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="4">4×</option><option value="16">16×</option><option value="64">64×</option></select>
+    <select id="speed" title="playback speed (1× is the simulated machine's real time)"><option value="0.05">0.05×</option><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="50">50×</option></select>
     <button id="live">latest</button>
   </div>
 </main>
@@ -74,11 +87,13 @@
   <h2>Simulation</h2>
   <div id="loaded"></div>
   <label>Run <select id="runMode" style="width:190px"><option value="all">all bobbins</option><option value="step">one at a time</option></select></label>
-  <button id="run" class="go" disabled>▶ Wind it</button><button id="batch" class="go" hidden></button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop">■ End session</button>
+  <button id="run" class="go" disabled>▶ Wind it</button><button id="batch" class="go" hidden></button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop" disabled>■ End session</button><button id="rst" title="put the simulated machine back to its power-on state">Reset machine</button>
   <progress id="progress" max="1" value="0"></progress>
   <div id="phase" class="hint"></div>
   <div id="result"></div>
-  <details><summary>Firmware console</summary><pre id="console"></pre></details>
+  <button id="jumps" hidden></button>
+  <details><summary>Firmware console / build log</summary><pre id="console"></pre></details>
+  <details><summary>Manual test driver (no firmware)</summary><div class="hint">Pulses the model's pins directly, to check the wiring.</div><div id="jogpins"></div><div id="jog"></div></details>
   <h2>Structs the firmware receives, in order</h2>
   <button id="dljson">JSON</button><button id="dlh">C header</button><button id="dlbin">UART frame</button>
   <pre id="struct"></pre>
@@ -86,6 +101,7 @@
 </div>
 <coil-force hidden></coil-force>
 <coil-motor hidden></coil-motor>
+<machine-setup hidden></machine-setup>
 <script type="importmap">{"imports":{"three":"/sim/vendor/three/build/three.module.js"}}</script>
 <script type="module" src="app.js"></script>
 </body>
