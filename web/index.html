@@ -29,7 +29,9 @@
   button.go{background:var(--coil-go);color:var(--coil-go-text)} button:disabled{opacity:.45;cursor:default}
   #view{position:absolute;inset:0} canvas{display:block}
   #player{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:6px;align-items:center;background:var(--coil-panel);border:1px solid var(--coil-line);padding:5px;border-radius:var(--coil-radius)}
-  #player input[type=range]{flex:1;min-width:0} #player select{width:64px}
+  #player input[type=range]{width:100%;min-width:0;margin:0} #seekwrap{position:relative;flex:1;min-width:0;display:flex}
+  #homemark{position:absolute;bottom:100%;transform:translateX(-50%);margin:0;padding:0 6px 3px;font-size:11px;line-height:14px;background:var(--coil-go);color:var(--coil-go-text);border:0;border-radius:3px 3px 0 0}
+  #homemark::after{content:'';position:absolute;left:50%;top:100%;height:8px;border-left:2px solid var(--coil-go)} #player select{width:64px}
   #hud{position:absolute;top:8px;left:8px;right:140px;width:fit-content;background:var(--coil-panel);border:1px solid var(--coil-line);padding:4px 10px;border-radius:var(--coil-radius);white-space:pre-line;font-size:12px;pointer-events:none}
   #veils{position:absolute;inset:0;overflow:hidden;pointer-events:none}
   .veil{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;background:color-mix(in srgb, var(--coil-panel) 35%, transparent);backdrop-filter:blur(6px);border:1px dashed var(--coil-muted);border-radius:var(--coil-radius);font-size:12px;color:var(--coil-text);text-align:center}
@@ -85,7 +87,7 @@
   <div id="hud">Loading model…</div>
   <div id="banner" hidden></div>
   <div id="player">
-    <button id="play">▶</button><input id="seek" type="range" min="0" max="1000" value="0"><span id="time">no run yet</span>
+    <button id="play">▶</button><span id="seekwrap"><input id="seek" type="range" min="0" max="1000" value="0"><button id="homemark" hidden title="Homing ended here: skip to it">homed</button></span><span id="time">no run yet</span>
     <select id="speed" title="playback speed (1× is the simulated machine's real time)"><option value="0.05">0.05×</option><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="50">50×</option></select>
     <button id="live">latest</button>
   </div>

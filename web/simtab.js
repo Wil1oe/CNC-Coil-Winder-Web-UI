@@ -312,7 +312,7 @@ async function send() {
   if (job !== j) return;
   j.sending = false;
   if (!r.ok) { fail(r.body.error); return; }
-  if (j.i === 0) { j.baseN = r.body.reused ? before.n : 0; j.a0 = r.body.reused ? before.a : 0; j.run = r.body.reused ? before.run : null; if (j.a0 && j.fitted) fitBobbins(j); }
+  if (j.i === 0) { j.a0 = before.a; j.run = before.run; if (j.a0 && j.fitted) fitBobbins(j); }   // the session is already running: the homing came first
   if (step.type === 'wind') j.marks[step.index] = { t0: j.i === 0 && !r.body.reused ? 0 : before.t, t1: Infinity };
   status = null; await poll();                                   // only a status read after the send may end this step
   if (job !== j) return;
@@ -336,9 +336,12 @@ async function homeFirst() {
   const c = await post('/api/config', config);
   if (job !== j) return;
   if (!c.ok || c.body.error !== 'ok') { j.homing = false; fail(c.body.error); return; }
+  await poll();
+  const before = TL.t.length;
   const r = await post('/api/home', config);
   if (job !== j) return;
   if (!r.ok || r.body.ok === false) { j.homing = false; fail(r.body.error); return; }
+  j.baseN = r.body.reused ? before : 0;                           // the time bar starts with the homing
   status = null; await poll();                                   // only a status read after the send may end the homing
   if (job !== j) return;
   j.homeSent = true; buttons();
@@ -423,7 +426,7 @@ async function tick() {
         if (!job.fitted && carriage && s.state === 'running' && s.cmd !== 'boot') { fitBobbins(); job.fitted = true; play.playing = true; }   // simulation is running: fit the bobbins
         if (s.state === 'ready' && s.result || s.state === 'error' || s.state === 'stopped') stepDone(s);
       } else if (job?.live && job.homeSent) {
-        if (s.state === 'ready' && s.atHome) { job.homeSent = false; job.homing = false; job.atHome = true; note('<div class="ok">✓ homed</div><div>Attach the wire to the bobbin, then press "Wire attached" to start winding.</div>'); buttons(); }
+        if (s.state === 'ready' && s.atHome) { job.homeSent = false; job.homing = false; job.atHome = true; job.homeEndT = TL.t.at(-1) ?? 0; note('<div class="ok">✓ homed</div><div>Attach the wire to the bobbin, then press "Wire attached" to start winding.</div>'); buttons(); }
         else if (s.state === 'error' || s.state === 'stopped' || (s.state === 'ready' && !s.atHome)) { job.homeSent = false; job.homing = false; fail(s.error || (s.sim?.failures || []).join('; ') || 'homing did not finish'); }
       } else if (!job && prevState) {
         if (s.state === 'running' && prevState !== 'running') { play.playing = true; play.t = TL.t.at(-1) ?? 0; }   // follow the live machine
@@ -473,6 +476,7 @@ let seeking = false; $('seek').addEventListener('pointerdown', () => { seeking =
 const base = () => (job ?? manual).baseN;
 const range = () => { const t0 = TL.t[base()] ?? 0; return [t0, Math.max(TL.t.at(-1) ?? 0, t0 + 1)]; };
 $('seek').oninput = () => { const [a, b] = range(); play.t = a + $('seek').value / 1000 * (b - a); };
+$('homemark').onclick = () => { if (job?.homeEndT != null) play.t = job.homeEndT; };
 $('live').onclick = () => { play.t = range()[1]; };
 function sampleAt(t) { let lo = 0, hi = TL.t.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (TL.t[m] <= t) lo = m; else hi = m - 1; } return lo; }
 /** Puts the model's machine in the state of sample i. */
@@ -494,6 +498,8 @@ function frame(now) {
     applySample(sampleAt(play.t));
     if (!seeking) $('seek').value = Math.round((play.t - t0) / (t1 - t0) * 1000);
     $('time').textContent = `${((play.t - t0) / 1e9).toFixed(1)} / ${((t1 - t0) / 1e9).toFixed(1)} s`;
+    const he = job?.homeEndT, mark = $('homemark');
+    if (he != null && he > t0 && he <= t1) { mark.hidden = false; mark.style.left = (he - t0) / (t1 - t0) * 100 + '%'; } else mark.hidden = true;
   } else { machine.carriageMm = machine.cfg.mech.startMm; machine.spindleDeg = 0; machine.out = new Map(); machine._syncSwitches(); $('time').textContent = 'no run yet'; }
   const x = machine.carriageMm, angle = machine.spindleDeg;
   $('play').textContent = play.playing ? '⏸' : '▶';
