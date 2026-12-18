@@ -13,8 +13,6 @@ It includes a simulator for firmware testing: real ESP32-C3 firmware runs in a p
   guides are designed. Until then the **Start** button does nothing, and the wire feed in the 3D view is a placeholder.
 * The force and motor figures are rough estimates that have not been compared with real hardware.
 
-![The app: Firmware testing tab after a run](docs/ui.png)
-
     npm install                        # once: the CAD library (replicad / OpenCascade, about 60 MB)
     node server.mjs [port=8750]        # design and view; no simulator
     node server.mjs [port=8750] --sim  # also runs firmware in the simulator
@@ -26,12 +24,30 @@ require an `x-token` header on anything that runs or stops the machine. `--load 
 
 ## Tabs
 
-* **Coil:** the Winding and Force pages for the bobbins on the shaft.
-* **Motor design:** coils for a brushless motor.
-* **Setup:** the machine and its wiring, mechanics, firmware settings, motion limits, manual moves and homing.
-* **View** (without `--sim`): side and top drawings of the bobbins and coils on the spindle with their sizes, the structs, and a
-  **Start** button for the real machine, which is not connected yet.
-* **Firmware testing** (with `--sim`): the 3D winder, the run options, the replay and the structs.
+**Coil:** the Winding page, for the bobbins on the shaft.
+
+![Coil tab, Winding page](docs/tab-coil.png)
+
+The Force page estimates the force between the coil and an iron or magnet piece.
+
+![Coil tab, Force page](docs/tab-force.png)
+
+**Motor design:** coils for a brushless motor.
+
+![Motor design tab](docs/tab-motor.png)
+
+**Setup:** the machine's measurements, wiring, mechanics, firmware settings, motion limits, manual moves and homing.
+
+![Setup tab](docs/tab-setup.png)
+
+**View** (without `--sim`): side and top drawings of the bobbins and coils on the spindle with their sizes, the structs, and a
+**Start** button for the real machine, which is not connected yet.
+
+![View tab](docs/tab-view.png)
+
+**Firmware testing** (with `--sim`): the 3D winder, the run options, the replay and the structs. This replaces View.
+
+![Firmware testing tab, part way through a two-bobbin wind](docs/ui.png)
 
 The export button on the Coil and Motor design tabs loads the designed coils into the last tab. Motor coils are wound in batches, as
 many at a time as fit on the shaft. Before anything is exported, the last tab follows the bobbins on the Coil tab.
@@ -54,7 +70,7 @@ Turns per layer = coil length / insulated diameter, rounded down.
 Add or copy bobbins; each has its own shape, wire and layers. They sit along the shaft with printed spacers between them (6 mm by default, 2 mm minimum),
 so neighbouring windings are 19 mm plus the spacer apart. Every bobbin except the last needs an odd number of layers, so that
 its wire ends on the side facing the next one.
-The app sends coil 1, a carriage move (s-curve, spindle stopped), coil 2, and so on. **Run** does them all, or one at a
+The app sends coil 1, a carriage move (s-curve, spindle stopped), coil 2, and so on. **Wind it** (on the Firmware testing tab) does them all, or one at a
 time with a **Next bobbin** button. The page sends each step, so keep it open while it runs.
 
 ## Printing the bobbins
