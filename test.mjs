@@ -156,6 +156,27 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
     assert.ok(F.solve(d, { ...N, target: 'backed', plateRadiusMm: 15, plateThickMm: 0.5 }, 5).notes.some((n) => /thin/.test(n)), 'thin plate warns');
     assert.ok(F.solve(d, { ...N, target: 'backed', plateRadiusMm: 15, plateThickMm: 4, volts: 1e-9 }, 2).force > -1e-6, 'no current, (almost) no force');
   }
+  // pieces off the axis: sideways force
+  {
+    const N = { ...P, target: 'magnet', pieceRadiusMm: 3, pieceLengthMm: 6, pieceOffsetMm: 5 };
+    for (const target of ['plunger', 'plate', 'magnet', 'backed']) {
+      const q = { ...N, target, plateRadiusMm: 14, plateThickMm: 4 }, on = F.solve(d, { ...q, pieceOffsetMm: 0 }, 3), up = F.solve(d, q, 3), down = F.solve(d, { ...q, pieceOffsetMm: -5 }, 3);
+      assert.ok(Math.abs(on.side) < 1e-9, `${target}: no sideways force on the axis (${on.side})`);
+      assert.ok(Math.abs(up.side + down.side) < 1e-6 * Math.abs(up.side) + 1e-12 && Math.abs(up.side) > 0, `${target}: mirror symmetry ${up.side} ${down.side}`);
+      const near = F.solve(d, { ...q, pieceOffsetMm: 0.001 }, 3);
+      assert.ok(Math.abs(near.force / on.force - 1) < 0.02, `${target}: axial force is continuous ${near.force} vs ${on.force}`);
+      if (target !== 'magnet' && target !== 'backed') assert.ok(up.side < 0, `${target}: iron outside the coil is pulled back to the axis (${up.side})`);
+    }
+    // the magnet's sideways force is the change of the coil's flux through it (virtual work)
+    const s = F.solve(d, N, 3, true), coil = F.coilLoops(s.el, s.el.I, 14, 6), near = (s.el.faceZ + 3) / 1000, M = N.br / F.MU0;
+    const flux = (o) => { let sum = 0; for (let k = 0; k < 14; k++) for (let i = 0; i < 40; i++) for (let j = 0; j < 60; j++) { const r = 0.003 * (i + 0.5) / 40, t = 2 * Math.PI * (j + 0.5) / 60; sum += F.field(coil, Math.hypot(o + r * Math.cos(t), r * Math.sin(t)), near + 0.006 * (k + 0.5) / 14)[1] * r * (0.003 / 40) * (2 * Math.PI / 60) * (0.006 / 14); } return sum; };
+    const want = M * (flux(0.005 + 1e-5) - flux(0.005 - 1e-5)) / 2e-5;
+    assert.ok(Math.abs(s.side / want - 1) < 0.02, `magnet sideways ${s.side} vs ${want}`);
+    // inside the bore the offset is limited to the clearance
+    const inside = F.solve(d, { ...N, target: 'plunger', pieceOffsetMm: 5 }, -4);
+    assert.ok(Math.abs(inside.offsetMm - (N.boreMm - 3)) < 1e-9 && F.maxOffset(d, N, 3) > 5, `offset in the bore ${inside.offsetMm}`);
+    console.log('sideways ok');
+  }
   // one repeating unit of a Halbach array
   {
     const H = { ...P, target: 'halbach', br: 1.2, halbachWMm: 6, halbachHMm: 6, halbachDMm: 20, offsetMm: 0 };

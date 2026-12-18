@@ -6,12 +6,12 @@
 // Property:  design - the bobbin to estimate (see DEFAULT_DESIGN in coil.js), e.g. from <coil-bobbins>'s 'coil-change' event.
 // Attribute: storage-key - localStorage key the inputs are kept in (default 'coilForce').
 // Give the element a height; the drawings fill it.
-import { DEFAULT_FORCE, FLANGE_MM, solve, forceCurve, sideCurve, minDistance, inductance, field, blockField } from './force.js';
+import { DEFAULT_FORCE, FLANGE_MM, solve, forceCurve, sideCurve, maxOffset, minDistance, inductance, field, blockField } from './force.js';
 import { perimeterMm, DEFAULT_DESIGN } from './coil.js';
 import { BASE_CSS, v, themeValue } from './theme.js';
 
-const NUM = ['volts', 'ampLimit', 'ambientC', 'coreRadiusMm', 'coreLengthMm', 'mur', 'bsat', 'boreMm', 'pieceRadiusMm', 'pieceLengthMm', 'plateRadiusMm', 'plateThickMm', 'br', 'polarity', 'halbachWMm', 'halbachHMm', 'halbachDMm', 'offsetMm'];
-const fmt = (n) => { const a = Math.abs(n); if (a === 0) return '0 '; for (const [m, s] of [[1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n']]) if (a >= m || m === 1e-9) return `${(n / m).toPrecision(3)} ${s}`; };
+const NUM = ['volts', 'ampLimit', 'ambientC', 'coreRadiusMm', 'coreLengthMm', 'mur', 'bsat', 'boreMm', 'pieceRadiusMm', 'pieceLengthMm', 'plateRadiusMm', 'plateThickMm', 'br', 'polarity', 'halbachWMm', 'halbachHMm', 'halbachDMm', 'offsetMm', 'pieceOffsetMm'];
+const fmt = (n) => { const a = Math.abs(n); if (a < 1e-12) return '0 '; for (const [m, s] of [[1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n']]) if (a >= m || m === 1e-9) return `${(n / m).toPrecision(3)} ${s}`; };
 
 const CSS = `
   :host{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100%;min-height:640px;gap:12px}
@@ -37,6 +37,7 @@ const HTML = `
     <label data-for="plate backed">Plate thickness (mm) <input id="f_plateThickMm" type="number" step="0.5"></label>
     <label data-for="magnet backed halbach">Magnet remanence Br (T) <input id="f_br" type="number" step="0.01" title="N35 1.17, N42 1.32, N52 1.45"></label>
     <label data-for="magnet backed">North pole <select id="f_polarity"><option value="1">away from coil</option><option value="-1">toward coil</option></select></label>
+    <label data-for="plunger plate magnet backed">Off the axis (mm) <input id="f_pieceOffsetMm" type="number" step="0.5" title="sideways position of the piece; inside the bore it is limited to the clearance"></label>
     <label data-for="halbach">Block width (mm) <input id="f_halbachWMm" type="number" step="0.5" title="along the array; the unit is 5 blocks"></label>
     <label data-for="halbach">Block thickness (mm) <input id="f_halbachHMm" type="number" step="0.5"></label>
     <label data-for="halbach">Block depth (mm) <input id="f_halbachDMm" type="number" step="0.5"></label>
@@ -102,6 +103,7 @@ class CoilForce extends HTMLElement {
     if (p.target === 'plate') pos.push('plateRadiusMm', 'plateThickMm', 'bsat');
     if (p.target === 'backed') pos.push('pieceRadiusMm', 'pieceLengthMm', 'br', 'plateRadiusMm', 'plateThickMm', 'bsat');
     if (p.target === 'halbach') { pos.push('halbachWMm', 'halbachHMm', 'halbachDMm', 'br'); need.push('offsetMm'); }
+    if (p.target !== 'halbach' && p.target !== 'none') need.push('pieceOffsetMm');
     if (p.target === 'backed' && !(p.plateRadiusMm >= p.pieceRadiusMm)) return false;
     return need.every((k) => Number.isFinite(p[k])) && pos.every((k) => p[k] > 0) && (p.coreLengthMm === null || p.coreLengthMm > 0) && (p.core !== 'iron' || p.coreRadiusMm <= p.boreMm);
   }
@@ -118,13 +120,21 @@ class CoilForce extends HTMLElement {
       return;
     }
     p.distanceMm = Math.max(minDistance(d, p), Math.min(25, p.distanceMm));
+    this.#clamp();
     this.#curve = p.target === 'none' ? [] : forceCurve(d, p);
-    this.#side = p.target === 'halbach' ? sideCurve(d, p, this.#half()) : [];
+    this.#side = p.target === 'none' ? [] : sideCurve(d, p, this.#half());
     this.#draw();
   }
 
-  /** Half the sideways travel plotted: from one end of the Halbach unit to the other. */
-  #half() { return Math.round(2.5 * this.#p.halbachWMm + 6); }
+  /** Half the sideways travel: from one end of the Halbach unit to the other, or as far as the piece may go off the axis. */
+  #half() { const p = this.#p; return p.target === 'halbach' ? Math.round(2.5 * p.halbachWMm + 6) : Math.max(0.1, maxOffset(this.#design, p, p.distanceMm)); }
+  /** Keeps the offset within what fits at this distance. */
+  #clamp() {
+    const p = this.#p;
+    if (p.target === 'halbach' || p.target === 'none') return;
+    const half = maxOffset(this.#design, p, p.distanceMm), o = Math.round(Math.max(-half, Math.min(half, p.pieceOffsetMm)) * 100) / 100;
+    if (o !== p.pieceOffsetMm) { p.pieceOffsetMm = o; this.#$('f_pieceOffsetMm').value = o; }
+  }
   #draw() {
     const p = this.#p, d = this.#design, s = solve(d, p, p.distanceMm, p.target !== 'halbach'), el = s.el;    // the array is slow to work out: fewer loops
     if (p.target === 'halbach') this.#drawArray(d, s); else this.#drawSection(d, s);
@@ -140,26 +150,18 @@ class CoilForce extends HTMLElement {
       (p.target === 'none' ? '' : p.target === 'halbach'
         ? `<h2>Force at ${p.distanceMm.toFixed(1)} mm gap</h2><div style="font-size:24px">${fmt(Math.abs(F))}N</div><div>along the coil axis${word ? ': ' + piece + word : ''}</div>` +
           `<div style="font-size:24px">${fmt(Math.abs(s.side))}N</div><div>sideways, coil pushed ${Math.abs(s.side) < 1e-9 ? 'neither way' : s.side > 0 ? 'right' : 'left'} (coil at ${p.offsetMm} mm)</div>`
-        : `<h2>Force at ${p.distanceMm.toFixed(1)} mm</h2><div style="font-size:26px">${fmt(Math.abs(F))}N</div><div>${word}${Math.abs(F) > 0.001 ? ` · holds about ${fmt(Math.abs(F) / 9.81 * 1000)}g` : ''}</div>`) +
+        : `<h2>Force at ${p.distanceMm.toFixed(1)} mm</h2><div style="font-size:24px">${fmt(Math.abs(F))}N</div><div>along the axis: ${word || 'none'}${Math.abs(F) > 0.001 ? ` · holds about ${fmt(Math.abs(F) / 9.81 * 1000)}g` : ''}</div>` +
+          `<div style="font-size:24px">${fmt(Math.abs(s.side))}N</div><div>sideways: ${Math.abs(s.side) < 1e-9 ? 'none' : s.side * s.offsetMm < 0 ? 'back toward the axis' : 'further off the axis'} (${s.offsetMm} mm off)</div>`) +
       `<h2>Electrical</h2>${el.turns} turns, ${el.lengthM.toFixed(2)} m<br>resistance ${fmt(el.R)}Ω<br>current ${fmt(el.I)}A at ${el.V.toFixed(2)} V${el.limited ? ' (current limit)' : ''}<br>power ${fmt(el.P)}W · ${fmt(el.turns * el.I)}ampere-turns<br>` +
       `current density ${el.density.toFixed(1)} A/mm²<br>temperature ${el.tempC > 200 ? 'over 200 °C: it would burn out' : 'about ' + el.tempC.toFixed(0) + ' °C'} if left on<br>inductance ${fmt(L)}H · time constant ${fmt(L / el.R)}s<br>field at centre ${fmt(centreB)}T` +
       warn.map((w) => `<div class="warn">${w}</div>`).join('') + '<div class="hint">Rough estimate (axisymmetric, linear iron with a saturation cap, no leakage or eddy effects). Expect tens of percent error where iron is involved.</div>';
   }
-  /** Side cut through the axis: x = along the axis, y = radius (mirrored). */
-  #drawSection(d, s) {
-    const p = this.#p, curve = this.#curve, [g, w, h] = fit(this.#$('section2d')), el = s.el, face = el.faceZ, c = (n) => themeValue(this, n);
-    const x0 = -face - 14, x1 = face + Math.max(30, p.target === 'plunger' || p.target === 'magnet' ? p.pieceLengthMm + 14 : p.target === 'backed' ? p.pieceLengthMm + p.plateThickMm + 14 : 18);
-    const k = Math.min(w / (x1 - x0), h / (2 * Math.max(el.outer * 1.8, p.target === 'plate' || p.target === 'backed' ? p.plateRadiusMm * 1.15 : 0, 18)));
-    const ox = (w - (x1 - x0) * k) / 2 - x0 * k, X = (z) => ox + z * k, Y = (r) => h / 2 - r * k;
-    this.#scale = { k, ox };
-    g.fillStyle = c('inset'); g.fillRect(0, 0, w, h);
-    // field lines: contours of psi = r*A_phi on a grid (marching squares)
+  /** Field lines of a field that is round the axis: contours of psi = r*A_phi on a grid (marching squares). */
+  #contours(g, loops, k, ox, w, h) {
     const step = 7, nx = Math.ceil(w / step) + 1, ny = Math.ceil(h / 2 / step) + 1, psi = [];
-    for (let j = 0; j < ny; j++) { const row = []; for (let i = 0; i < nx; i++) row.push(field(s.loops, Math.max(1e-6, j * step / k / 1000), (i * step - ox) / k / 1000)[2]); psi.push(row); }
+    for (let j = 0; j < ny; j++) { const row = []; for (let i = 0; i < nx; i++) row.push(field(loops, Math.max(1e-6, j * step / k / 1000), (i * step - ox) / k / 1000)[2]); psi.push(row); }
     const all = psi.flat().map(Math.abs).sort((a, b) => a - b), top = all[Math.floor(all.length * 0.985)] || 1;
-    g.save(); g.beginPath();                                          // behind an iron plate the image solution is not physical: clip
-    g.rect(0, 0, p.target === 'plate' ? X(el.faceZ + p.distanceMm) : p.target === 'backed' ? X(el.faceZ + p.distanceMm + p.pieceLengthMm) : w, h); g.clip();
-    g.strokeStyle = c('accent'); g.globalAlpha = .6; g.lineWidth = 1; g.beginPath();
+    g.beginPath();
     for (let n = 1; n <= 14; n++) for (const sign of [1, -1]) {
       const level = sign * top * (n / 14) ** 1.6;
       for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) {
@@ -168,7 +170,46 @@ class CoilForce extends HTMLElement {
         for (let q = 0; q + 1 < cut.length; q += 2) for (const m of [1, -1]) { g.moveTo(cut[q][0], h / 2 - m * cut[q][1]); g.lineTo(cut[q + 1][0], h / 2 - m * cut[q + 1][1]); }
       }
     }
-    g.stroke(); g.restore(); g.globalAlpha = 1;
+    g.stroke();
+  }
+  /** Field lines followed step by step from seed points [x, y] (mm), both ways. B(x, y) -> [Bx, By]; inside(x, y) ends a line. */
+  #trace(g, B, seeds, X, Y, step, w, h, inside) {
+    for (const [x0, y0] of seeds) for (const sense of [1, -1]) {
+      let x = x0, y = y0;
+      g.beginPath(); g.moveTo(X(x), Y(y));
+      for (let n = 0; n < 260; n++) {
+        const [ax, ay] = B(x, y), m = Math.hypot(ax, ay) || 1, [mx, my] = B(x + sense * step / 2 * ax / m, y + sense * step / 2 * ay / m), mm = Math.hypot(mx, my) || 1;
+        x += sense * step * mx / mm; y += sense * step * my / mm; g.lineTo(X(x), Y(y));
+        if (inside?.(x, y) || X(x) < 0 || X(x) > w || Y(y) < 0 || Y(y) > h) break;
+      }
+      g.stroke();
+    }
+  }
+
+  /** Side cut through the axis: x = along the axis, y = radius (mirrored). */
+  #drawSection(d, s) {
+    const p = this.#p, curve = this.#curve, [g, w, h] = fit(this.#$('section2d')), el = s.el, face = el.faceZ, c = (n) => themeValue(this, n);
+    const x0 = -face - 14, x1 = face + Math.max(30, p.target === 'plunger' || p.target === 'magnet' ? p.pieceLengthMm + 14 : p.target === 'backed' ? p.pieceLengthMm + p.plateThickMm + 14 : 18);
+    const k = Math.min(w / (x1 - x0), h / (2 * Math.max(el.outer * 1.8, p.target === 'plate' || p.target === 'backed' ? p.plateRadiusMm * 1.15 : 0, 18,
+      p.target === 'none' ? 0 : Math.abs(this.#drag ? this.#drag.o : s.offsetMm) + (p.target === 'plate' || p.target === 'backed' ? p.plateRadiusMm : p.pieceRadiusMm) + 3)));   // keep an off-axis piece in view
+    const ox = (w - (x1 - x0) * k) / 2 - x0 * k, X = (z) => ox + z * k, Y = (r) => h / 2 - r * k;
+    this.#scale = { k, ox };
+    const off = p.target === 'none' ? 0 : s.offsetMm;
+    g.fillStyle = c('inset'); g.fillRect(0, 0, w, h);
+    g.save(); g.beginPath();                                          // behind an iron plate the image solution is not physical: clip
+    g.rect(0, 0, p.target === 'plate' ? X(el.faceZ + p.distanceMm) : p.target === 'backed' ? X(el.faceZ + p.distanceMm + p.pieceLengthMm) : w, h); g.clip();
+    g.strokeStyle = c('accent'); g.globalAlpha = .6; g.lineWidth = 1;
+    if (off && s.moved.length) {
+      // the piece is off the axis, so the field is no longer round: trace it in the plane through both
+      const B = (z, r) => {
+        const [ar, az] = field(s.axial, Math.abs(r) / 1000, z / 1000, 1e-14), [mr, mz] = field(s.moved, Math.abs(r - off) / 1000, z / 1000, 1e-14);
+        return [az + mz, (r < 0 ? -ar : ar) + (r < off ? -mr : mr)];
+      };
+      const seeds = [];
+      for (let i = -5; i <= 5; i++) seeds.push([0, i / 5.5 * el.outer], [face + p.distanceMm - 0.6, off + i / 5 * p.pieceRadiusMm * 1.5]);
+      this.#trace(g, B, seeds, X, Y, 4 / k, w, h);
+    } else this.#contours(g, s.loops, k, ox, w, h);
+    g.restore(); g.globalAlpha = 1;
     const rect = (z0, z1, r0, r1, fill, stroke) => { g.fillStyle = fill; g.fillRect(X(z0), Y(r1), (z1 - z0) * k, (r1 - r0) * k); if (stroke) { g.strokeStyle = stroke; g.strokeRect(X(z0), Y(r1), (z1 - z0) * k, (r1 - r0) * k); } };
     const both = (z0, z1, r0, r1, fill, stroke) => { rect(z0, z1, r0, r1, fill, stroke); rect(z0, z1, -r1, -r0, fill, stroke); };
     const half = el.width / 2;
@@ -183,22 +224,28 @@ class CoilForce extends HTMLElement {
     }
     if (p.core === 'iron') { const L = p.coreLengthMm || 2 * face; rect(-L / 2, L / 2, -p.coreRadiusMm, p.coreRadiusMm, c('core'), c('metal')); }
     const z = face + p.distanceMm;
-    if (p.target === 'plunger') rect(z, z + p.pieceLengthMm, -p.pieceRadiusMm, p.pieceRadiusMm, c('muted'), c('text'));
+    if (p.target === 'plunger') rect(z, z + p.pieceLengthMm, off - p.pieceRadiusMm, off + p.pieceRadiusMm, c('muted'), c('text'));
     if (p.target === 'magnet' || p.target === 'backed') {
       const mid = z + p.pieceLengthMm / 2, nLeft = p.polarity < 0;                                       // +1: magnetised along +z (north on the far end)
-      rect(z, mid, -p.pieceRadiusMm, p.pieceRadiusMm, nLeft ? '#c0392b' : '#2f6fbf', '#fff'); rect(mid, z + p.pieceLengthMm, -p.pieceRadiusMm, p.pieceRadiusMm, nLeft ? '#2f6fbf' : '#c0392b', '#fff');
-      g.fillStyle = '#fff'; g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText(nLeft ? 'N' : 'S', X((z + mid) / 2), Y(0) + 4); g.fillText(nLeft ? 'S' : 'N', X((mid + z + p.pieceLengthMm) / 2), Y(0) + 4);
+      rect(z, mid, off - p.pieceRadiusMm, off + p.pieceRadiusMm, nLeft ? '#c0392b' : '#2f6fbf', '#fff'); rect(mid, z + p.pieceLengthMm, off - p.pieceRadiusMm, off + p.pieceRadiusMm, nLeft ? '#2f6fbf' : '#c0392b', '#fff');
+      g.fillStyle = '#fff'; g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText(nLeft ? 'N' : 'S', X((z + mid) / 2), Y(off) + 4); g.fillText(nLeft ? 'S' : 'N', X((mid + z + p.pieceLengthMm) / 2), Y(off) + 4);
     }
-    if (p.target === 'plate') rect(z, z + p.plateThickMm, -p.plateRadiusMm, p.plateRadiusMm, c('muted'), c('text'));
-    if (p.target === 'backed') rect(z + p.pieceLengthMm, z + p.pieceLengthMm + p.plateThickMm, -p.plateRadiusMm, p.plateRadiusMm, c('muted'), c('text'));
+    if (p.target === 'plate') rect(z, z + p.plateThickMm, off - p.plateRadiusMm, off + p.plateRadiusMm, c('muted'), c('text'));
+    if (p.target === 'backed') rect(z + p.pieceLengthMm, z + p.pieceLengthMm + p.plateThickMm, off - p.plateRadiusMm, off + p.plateRadiusMm, c('muted'), c('text'));
     if (p.target !== 'none' && Math.abs(s.force) > 1e-6) {                                                // force arrow on the piece
       const len = 28 + 60 * Math.min(1, Math.abs(s.force) / Math.max(...curve.map((c) => Math.abs(c.f)), 1e-9)), dir = Math.sign(s.force);
-      const ax = X(z + (p.target === 'plate' ? p.plateThickMm : p.pieceLengthMm) / 2), ay = Y(p.target === 'plate' ? p.plateRadiusMm * 0.6 : p.pieceRadiusMm) - 16;
+      const ax = X(z + (p.target === 'plate' ? p.plateThickMm : p.pieceLengthMm) / 2), ay = Y(off + (p.target === 'plate' ? p.plateRadiusMm * 0.6 : p.pieceRadiusMm)) - 16;
       g.strokeStyle = g.fillStyle = c('ok'); g.lineWidth = 4; g.beginPath(); g.moveTo(ax - dir * len / 2, ay); g.lineTo(ax + dir * len / 2, ay); g.stroke();
       g.beginPath(); g.moveTo(ax + dir * (len / 2 + 10), ay); g.lineTo(ax + dir * (len / 2 - 4), ay - 8); g.lineTo(ax + dir * (len / 2 - 4), ay + 8); g.fill(); g.lineWidth = 1;
     }
+    if (p.target !== 'none' && Math.abs(s.side) > 1e-9) {              // sideways force on the piece (up = +)
+      const len = 22 + 45 * Math.min(1, Math.abs(s.side) / Math.max(...this.#side.map((q) => Math.abs(q.f)), 1e-9)), dir = -Math.sign(s.side);
+      const ax = X(z + (p.target === 'plate' ? p.plateThickMm : p.pieceLengthMm) * 0.8), ay = Y(off);
+      g.strokeStyle = g.fillStyle = c('ok'); g.lineWidth = 4; g.beginPath(); g.moveTo(ax, ay); g.lineTo(ax, ay + dir * len); g.stroke();
+      g.beginPath(); g.moveTo(ax, ay + dir * (len + 10)); g.lineTo(ax - 8, ay + dir * (len - 4)); g.lineTo(ax + 8, ay + dir * (len - 4)); g.fill(); g.lineWidth = 1;
+    }
     g.fillStyle = c('muted'); g.font = '12px system-ui'; g.textAlign = 'left';
-    g.fillText('cut through the axis · ⊙ current out of the page, ⊗ in' + (p.target === 'none' ? '' : ' · drag the piece'), 10, h - 10);
+    g.fillText('cut through the axis · ⊙ current out of the page, ⊗ in' + (p.target === 'none' ? '' : ' · drag the piece: along, or off the axis'), 10, h - 10);
   }
   /** Halbach: side view with the coil below (axis upright) and the five blocks above; across = the screen's x. */
   #drawArray(d, s) {
@@ -213,25 +260,16 @@ class CoilForce extends HTMLElement {
     const blocks = s.blocks, inside = (x, z) => z > near - 0.35 && z < near + bh + 0.35 && Math.abs(x) < 2.5 * bw + 0.35;   // stop at the faces
     // field lines of coil and magnets together, traced in the plane through the axis
     const B = (x, z) => {                                             // x: across from the array's middle, mm
-      const r = (x - at) / 1000, [br, bz] = field(s.loops, Math.max(1e-6, Math.abs(r)), z / 1000);
+      const r = (x - at) / 1000, [br, bz] = field(s.loops, Math.abs(r), z / 1000, 1e-14);
       let bx = r < 0 ? -br : br, by = bz;
       for (const k2 of blocks) { const b = blockField(k2, r, 0, z / 1000); bx += b[0]; by += b[2]; }
       return [bx, by];
     };
     g.strokeStyle = c('accent'); g.globalAlpha = .6; g.lineWidth = 1;
-    const step = 4 / k, seeds = [];
+    const seeds = [];
     for (let i = 0; i < 20; i++) seeds.push([-2.5 * bw + 5 * bw * (i + 0.5) / 20, near - 0.6]);    // across the gap, just under the array
     for (let i = 0; i < 9; i++) seeds.push([at - el.outer - 3 + (2 * el.outer + 6) * i / 8, 0]);       // and across the middle of the coil
-    for (const [x0, z0] of seeds) for (const sense of [1, -1]) {
-      let x = x0, z = z0;
-      g.beginPath(); g.moveTo(X(x), Y(z));
-      for (let n = 0; n < 260; n++) {
-        const [ax, az] = B(x, z), m = Math.hypot(ax, az) || 1, [mx, mz] = B(x + sense * step / 2 * ax / m, z + sense * step / 2 * az / m), mm = Math.hypot(mx, mz) || 1;
-        x += sense * step * mx / mm; z += sense * step * mz / mm; g.lineTo(X(x), Y(z));
-        if (inside(x, z) || X(x) < 0 || X(x) > w || Y(z) < 0 || Y(z) > h) break;
-      }
-      g.stroke();
-    }
+    this.#trace(g, B, seeds, X, Y, 4 / k, w, h, inside);
     g.globalAlpha = 1;
     const rect = (x0, x1, z0, z1, fill, stroke) => { g.fillStyle = fill; g.fillRect(X(x0), Y(z1), (x1 - x0) * k, (z1 - z0) * k); if (stroke) { g.strokeStyle = stroke; g.strokeRect(X(x0), Y(z1), (x1 - x0) * k, (z1 - z0) * k); } };
     const arrow = (x0, y0, x1, y1, color, width) => {                  // screen coordinates
@@ -267,25 +305,19 @@ class CoilForce extends HTMLElement {
   #drawGraph() {
     const p = this.#p, curve = this.#curve, graph = this.#$('graph'), c = (n) => themeValue(this, n);
     const [g, w, h] = fit(graph); g.fillStyle = c('inset'); g.fillRect(0, 0, w, h); g.font = '11px system-ui';
-    if (p.target === 'halbach') { this.#drawPair(g, w, h); return; }
-    const d = this.#design;
-    const field1 = p.target === 'none';
-    const s = solve(d, p, 0, true), data = field1 ? Array.from({ length: 80 }, (_, i) => { const z = -40 + i * 80 / 79; return { d: z, f: field(s.loops, 0, z / 1000)[1] * 1000 }; }) : curve;
+    if (p.target !== 'none') { this.#drawPair(g, w, h); return; }
+    // field only: the field on the axis
+    const s = solve(this.#design, p, 0, true), data = Array.from({ length: 80 }, (_, i) => { const z = -40 + i * 80 / 79; return { d: z, f: field(s.loops, 0, z / 1000)[1] * 1000 }; });
     const lo = data[0].d, hi = data.at(-1).d, max = Math.max(...data.map((q) => Math.abs(q.f)), 1e-9) * 1.1, L = 52, B = 26, T = 18;
     const X = (v) => L + (v - lo) / (hi - lo) * (w - L - 10), Y = (v) => h - B - v / max * (h - B - T);
     g.strokeStyle = c('line'); g.fillStyle = c('muted');
     for (let i = 0; i <= 4; i++) { const v = max * i / 4; g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - 10, Y(v)); g.stroke(); g.textAlign = 'right'; g.fillText(v >= 10 ? v.toFixed(0) : v && v < 0.001 ? v.toExponential(1) : v.toPrecision(2), L - 6, Y(v) + 4); }
     for (let i = 0; i <= 5; i++) { const v = lo + (hi - lo) * i / 5; g.textAlign = 'center'; g.fillText(v.toFixed(0), X(v), h - 10); }
-    g.textAlign = 'left'; g.fillText(field1 ? 'field on the axis (mT) vs position from mid-coil (mm)' : 'force size (N) vs distance from the bobbin end face (mm); negative = inside', L, 12);
+    g.textAlign = 'left'; g.fillText('field on the axis (mT) vs position from mid-coil (mm)', L, 12);
     g.strokeStyle = c('accent'); g.lineWidth = 2; g.beginPath(); data.forEach((q, i) => (i ? g.lineTo(X(q.d), Y(Math.abs(q.f))) : g.moveTo(X(q.d), Y(Math.abs(q.f))))); g.stroke(); g.lineWidth = 1;
-    if (!field1) {
-      const f = Math.abs(solve(d, p, p.distanceMm).force);
-      g.strokeStyle = c('highlight'); g.beginPath(); g.moveTo(X(p.distanceMm), T); g.lineTo(X(p.distanceMm), h - B); g.stroke(); g.fillStyle = c('highlight'); g.beginPath(); g.arc(X(p.distanceMm), Y(f), 4, 0, 7); g.fill();
-    }
-    graph.dataset.lo = lo; graph.dataset.hi = hi;
   }
 
-  /** Halbach: along the axis against gap (left half), sideways against position (right half). */
+  /** Along the axis against gap (left half), sideways against offset (right half). */
   #drawPair(g, w, h) {
     const p = this.#p, c = (n) => themeValue(this, n);
     const panel = (data, x0, width, mark, title) => {
@@ -293,40 +325,40 @@ class CoilForce extends HTMLElement {
       const X = (n) => L + (n - lo) / (hi - lo) * (R - L), Y = (n) => (T + B) / 2 - n / top * (B - T) / 2;
       g.strokeStyle = c('line'); g.fillStyle = c('muted'); g.textAlign = 'right';
       for (const n of [-top, -top / 2, 0, top / 2, top]) { g.beginPath(); g.moveTo(L, Y(n)); g.lineTo(R, Y(n)); g.stroke(); g.fillText(n === 0 ? '0' : Math.abs(n) < 0.001 || Math.abs(n) >= 1000 ? n.toExponential(1) : n.toPrecision(2), L - 5, Y(n) + 4); }
-      g.textAlign = 'center'; for (let i = 0; i <= 4; i++) { const n = lo + (hi - lo) * i / 4; g.fillText(n.toFixed(0), X(n), h - 8); }
+      g.textAlign = 'center'; for (let i = 0; i <= 4; i++) { const n = lo + (hi - lo) * i / 4; g.fillText(hi - lo < 8 ? n.toFixed(1) : n.toFixed(0), X(n), h - 8); }
       g.textAlign = 'left'; g.fillText(title, L, 12);
       g.strokeStyle = c('accent'); g.lineWidth = 2; g.beginPath(); data.forEach((q, i) => (i ? g.lineTo(X(q.d), Y(q.f)) : g.moveTo(X(q.d), Y(q.f)))); g.stroke(); g.lineWidth = 1;
       g.strokeStyle = c('highlight'); g.beginPath(); g.moveTo(X(mark), T); g.lineTo(X(mark), B); g.stroke();
       return { left: L, right: R, lo, hi };
     };
-    this.#plots = [panel(this.#curve, 0, w / 2, p.distanceMm, 'along the axis (N) vs gap (mm); + pushes apart'), panel(this.#side, w / 2, w / 2, p.offsetMm, 'sideways on the coil (N) vs position (mm); + right')];
+    const array = p.target === 'halbach';
+    this.#plots = [panel(this.#curve, 0, w / 2, p.distanceMm, array ? 'along the axis (N) vs gap (mm); + pushes apart' : 'along the axis (N) vs distance (mm); + pushes apart, below 0 = inside'),
+      panel(this.#side, w / 2, w / 2, array ? p.offsetMm : p.pieceOffsetMm, array ? 'sideways on the coil (N) vs position (mm); + right' : 'sideways on the piece (N) vs offset (mm); + up')];
   }
 
   // drag the piece in the cut-away, or click / drag on the graph
   #wirePointer() {
     const view = this.#$('section2d'), graph = this.#$('graph'), p = this.#p;
     const save = () => { localStorage[this.#key] = JSON.stringify(p); };
-    const move = (mm) => { p.distanceMm = Math.round(Math.max(minDistance(this.#design, p), Math.min(25, mm)) * 10) / 10; };
-    const slide = (mm) => { const half = this.#half(); p.offsetMm = Math.round(Math.max(-half, Math.min(half, mm)) * 10) / 10; this.#$('f_offsetMm').value = p.offsetMm; };
-    let pending = false;                                             // the Halbach drawing is slow enough to draw once per frame
+    const move = (mm) => { p.distanceMm = Math.round(Math.max(minDistance(this.#design, p), Math.min(25, mm)) * 10) / 10; this.#clamp(); };
+    const key = () => (p.target === 'halbach' ? 'offsetMm' : 'pieceOffsetMm');
+    const slide = (mm) => { const half = this.#half(); p[key()] = Math.round(Math.max(-half, Math.min(half, mm)) * 10) / 10; this.#$('f_' + key()).value = p[key()]; this.#clamp(); };
+    let pending = false;                                             // some drawings are slow enough to draw once per frame
     const redraw = (whole) => { save(); if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; if (whole) this.#refresh(); else this.#draw(); }); };
-    view.onpointerdown = (e) => { if (!this.#curve.length) return; this.#drag = { x: e.offsetX, y: e.offsetY, d: p.distanceMm, o: p.offsetMm }; view.setPointerCapture(e.pointerId); };
+    view.onpointerdown = (e) => { if (!this.#curve.length) return; this.#drag = { x: e.offsetX, y: e.offsetY, d: p.distanceMm, o: p[key()] }; view.setPointerCapture(e.pointerId); };
     view.onpointermove = (e) => {
       if (!this.#drag) return;
-      const k = this.#scale.k;
-      if (this.#scale.array) { slide(this.#drag.o + (e.offsetX - this.#drag.x) / k); move(this.#drag.d - (e.offsetY - this.#drag.y) / k); redraw(false); }
-      else { move(this.#drag.d + (e.offsetX - this.#drag.x) / k); redraw(false); }
+      const k = this.#scale.k, dx = (e.offsetX - this.#drag.x) / k, dy = (this.#drag.y - e.offsetY) / k;
+      if (this.#scale.array) { slide(this.#drag.o + dx); move(this.#drag.d + dy); } else { move(this.#drag.d + dx); slide(this.#drag.o + dy); }
+      redraw(false);
     };
-    view.onpointerup = () => { if (this.#drag && this.#scale.array) this.#update(); this.#drag = null; };   // then redo the curves
+    view.onpointerup = () => { if (this.#drag) this.#update(); this.#drag = null; };    // then redo the curves
     const fromGraph = (e) => {
-      if (p.target === 'halbach') {
-        const i = e.offsetX < graph.clientWidth / 2 ? 0 : 1, q = this.#plots[i], n = q.lo + (e.offsetX - q.left) / (q.right - q.left) * (q.hi - q.lo);
-        if (i) slide(n); else move(n);
-        redraw(true); return;
-      }
-      const lo = +graph.dataset.lo, hi = +graph.dataset.hi; move(lo + (e.offsetX - 52) / (graph.clientWidth - 62) * (hi - lo)); redraw(false);
+      const i = e.offsetX < graph.clientWidth / 2 ? 0 : 1, q = this.#plots[i], n = q.lo + (e.offsetX - q.left) / (q.right - q.left) * (q.hi - q.lo);
+      if (i) slide(n); else move(n);
+      redraw(true);
     };
-    graph.onpointerdown = (e) => { if (this.#curve.length) { fromGraph(e); graph.setPointerCapture(e.pointerId); graph.onpointermove = fromGraph; } };
+    graph.onpointerdown = (e) => { if (p.target !== 'none' && this.#curve.length) { fromGraph(e); graph.setPointerCapture(e.pointerId); graph.onpointermove = fromGraph; } };
     graph.onpointerup = () => { graph.onpointermove = null; };
   }
 }

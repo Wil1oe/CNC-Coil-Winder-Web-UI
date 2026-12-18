@@ -83,6 +83,10 @@ A rough estimate for the selected bobbin, with a cut-away showing field lines an
   force along the coil axis (against gap) and the sideways force on the coil (against its position across the array). Drag the
   coil in the drawing, or click a graph.
 
+Every piece has two forces: along the coil axis, and sideways. Set **Off the axis** (or drag the piece) to move it off-centre;
+inside the bore the offset is limited to the clearance. For the iron plate and plunger the sideways figure is the roughest: the
+plate uses the coil's field over its face, the plunger a simple magnetisation in each direction.
+
 Inputs: supply voltage and current limit, air or iron core, piece or block sizes, magnet remanence, iron permeability and
 saturation. Every turn is a circular loop (polygons use the radius with the same perimeter). Block magnets use the exact field of
 a uniformly magnetised cuboid. Air-core and magnet results are the most reliable; with iron, expect errors of tens of percent.
