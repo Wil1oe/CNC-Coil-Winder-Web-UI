@@ -16,7 +16,13 @@ const fmt = (n) => { const a = Math.abs(n); if (a < 1e-12) return '0 '; for (con
 const CSS = `
   :host{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100%;min-height:640px;gap:12px}
   .drawings{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
-  #section2d,#graph{min-height:0;width:100%;touch-action:none;border:1px solid ${v('line')};border-radius:6px} #section2d{flex:3;cursor:ew-resize} #graph{flex:2} canvas{display:block}
+  #section2d,#graph{min-height:0;width:100%;touch-action:none;border:1px solid ${v('line')};border-radius:6px} #section2d{flex:3}
+  .drawings{position:relative}
+  /* marks the one part of the drawing that can be dragged */
+  #handle{position:absolute;box-sizing:border-box;border:2px dashed ${v('accent')};border-radius:6px;pointer-events:none}
+  #handle[hidden]{display:none} #handle.over{border-style:solid;background:color-mix(in srgb,${v('accent')} 16%,transparent)}
+  #handle span{position:absolute;left:calc(100% + 6px);top:50%;transform:translateY(-50%);white-space:nowrap;padding:2px 9px;border-radius:10px;background:${v('accent')};color:${v('panel')};font:600 12px system-ui}
+  #handle.left span{left:auto;right:calc(100% + 6px)} #graph{flex:2} canvas{display:block}
   .panel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:12px;align-items:stretch;overflow:auto;max-height:400px}
   #fresult h2:not(:first-child){margin-top:12px;border-radius:0;border-top:1px solid ${v('line')}}
   #fresult{background:${v('panel')};border:1px solid ${v('line')};border-radius:6px;padding:0 14px 12px}
@@ -26,7 +32,7 @@ const CSS = `
 `;
 
 const HTML = `
-  <div class="drawings" part="drawings"><canvas id="section2d"></canvas><canvas id="graph"></canvas></div>
+  <div class="drawings" part="drawings"><canvas id="section2d"></canvas><canvas id="graph"></canvas><div id="handle" part="handle" hidden><span></span></div></div>
   <div class="panel" part="panel">
     <section part="piece" id="s-piece">
     <h2>Force estimate for the selected bobbin</h2>
@@ -67,7 +73,7 @@ const HTML = `
 const fit = (c) => { const r = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; c.width = w * r; c.height = h * r; const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return [g, w, h]; };
 
 class CoilForce extends HTMLElement {
-  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #curve = []; #side = []; #plots = []; #scale = null; #drag = null; #timer = 0;
+  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #curve = []; #side = []; #plots = []; #scale = null; #drag = null; #hit = null; #timer = 0;
 
   constructor() {
     super();
@@ -137,8 +143,6 @@ class CoilForce extends HTMLElement {
   }
   #draw() {
     const p = this.#p, d = this.#design, s = solve(d, p, p.distanceMm, p.target !== 'halbach'), el = s.el;    // the array is slow to work out: fewer loops
-    if (p.target === 'halbach') this.#drawArray(d, s); else this.#drawSection(d, s);
-    this.#drawGraph();
     const L = inductance(el, p), F = s.force, centreB = Math.hypot(...field(s.loops, 0, 0).slice(0, 2));
     const word = Math.abs(F) < 1e-6 ? '' : F < 0 ? 'pulls toward the coil' : 'pushes away';
     const piece = p.target === 'halbach' ? 'the array ' : '';
@@ -155,6 +159,9 @@ class CoilForce extends HTMLElement {
       `<h2>Electrical</h2>${el.turns} turns, ${el.lengthM.toFixed(2)} m<br>resistance ${fmt(el.R)}Ω<br>current ${fmt(el.I)}A at ${el.V.toFixed(2)} V${el.limited ? ' (current limit)' : ''}<br>power ${fmt(el.P)}W · ${fmt(el.turns * el.I)}ampere-turns<br>` +
       `current density ${el.density.toFixed(1)} A/mm²<br>temperature ${el.tempC > 200 ? 'over 200 °C: it would burn out' : 'about ' + el.tempC.toFixed(0) + ' °C'} if left on<br>inductance ${fmt(L)}H · time constant ${fmt(L / el.R)}s<br>field at centre ${fmt(centreB)}T` +
       warn.map((w) => `<div class="warn">${w}</div>`).join('') + '<div class="hint">Rough estimate (axisymmetric, linear iron with a saturation cap, no leakage or eddy effects). Expect tens of percent error where iron is involved.</div>';
+    // draw last: the panel above sets the canvases' height
+    if (p.target === 'halbach') this.#drawArray(d, s); else this.#drawSection(d, s);
+    this.#drawGraph();
   }
   /** Field lines of a field that is round the axis: contours of psi = r*A_phi on a grid (marching squares). */
   #contours(g, loops, k, ox, w, h) {
@@ -184,6 +191,19 @@ class CoilForce extends HTMLElement {
       }
       g.stroke();
     }
+  }
+
+  /** Outline the movable part; box in canvas pixels [x0, y0, x1, y1], or null when nothing moves. */
+  #handle(box, name) {
+    const el = this.#$('handle'), view = this.#$('section2d');
+    el.hidden = !box; this.#hit = null;
+    if (!box) { view.style.cursor = ''; return; }
+    const w = view.clientWidth, h = view.clientHeight, pad = 5;
+    const x0 = Math.max(1, box[0] - pad), y0 = Math.max(1, box[1] - pad), x1 = Math.min(w - 1, box[2] + pad), y1 = Math.min(h - 1, box[3] + pad);
+    this.#hit = [x0, y0, x1, y1];
+    Object.assign(el.style, { left: `${view.offsetLeft + view.clientLeft + x0}px`, top: `${view.offsetTop + view.clientTop + y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+    el.firstChild.textContent = `✥ drag the ${name}`;
+    el.classList.toggle('left', x1 + 6 + el.firstChild.offsetWidth > w);
   }
 
   /** Side cut through the axis: x = along the axis, y = radius (mirrored). */
@@ -245,7 +265,12 @@ class CoilForce extends HTMLElement {
       g.beginPath(); g.moveTo(ax, ay + dir * (len + 10)); g.lineTo(ax - 8, ay + dir * (len - 4)); g.lineTo(ax + 8, ay + dir * (len - 4)); g.fill(); g.lineWidth = 1;
     }
     g.fillStyle = c('muted'); g.font = '12px system-ui'; g.textAlign = 'left';
-    g.fillText('cut through the axis · ⊙ current out of the page, ⊗ in' + (p.target === 'none' ? '' : ' · drag the piece: along, or off the axis'), 10, h - 10);
+    g.fillText('cut through the axis · ⊙ current out of the page, ⊗ in' + (p.target === 'none' ? '' : ' · drag the outlined piece: along, or off the axis · the coil is fixed'), 10, h - 10);
+    if (p.target === 'none') { this.#handle(null); return; }
+    g.textAlign = 'center'; g.fillText('coil (fixed)', X(0), Y(-el.outer - 1) + 15);
+    const long = p.target === 'plate' ? p.plateThickMm : p.pieceLengthMm + (p.target === 'backed' ? p.plateThickMm : 0);
+    const wide = p.target === 'plate' ? p.plateRadiusMm : p.target === 'backed' ? Math.max(p.pieceRadiusMm, p.plateRadiusMm) : p.pieceRadiusMm;
+    this.#handle([X(z), Y(off + wide), X(z + long), Y(off - wide)], { plunger: 'plunger', plate: 'plate', magnet: 'magnet', backed: 'magnet and plate' }[p.target]);
   }
   /** Halbach: side view with the coil below (axis upright) and the five blocks above; across = the screen's x. */
   #drawArray(d, s) {
@@ -300,7 +325,9 @@ class CoilForce extends HTMLElement {
       arrow(x, s.force > 0 ? y : y, x, s.force > 0 ? y - n : y + n, green, 4);
     }
     g.fillStyle = c('muted'); g.font = '12px system-ui'; g.textAlign = 'left';
-    g.fillText('cut through the axis · red: magnetisation · green: force · drag the coil across, or up and down', 10, h - 8);
+    g.fillText('cut through the axis · red: magnetisation · green: force · drag the outlined coil · the array is fixed', 10, h - 8);
+    g.textAlign = 'right'; g.fillText('array (fixed)', X(-2.5 * bw) - 8, Y(near + bh / 2) + 4);
+    this.#handle([X(at - el.outer - 1), Y(face), X(at + el.outer + 1), Y(-face)], 'coil');
   }
   #drawGraph() {
     const p = this.#p, curve = this.#curve, graph = this.#$('graph'), c = (n) => themeValue(this, n);
@@ -345,14 +372,18 @@ class CoilForce extends HTMLElement {
     const slide = (mm) => { const half = this.#half(); p[key()] = Math.round(Math.max(-half, Math.min(half, mm)) * 10) / 10; this.#$('f_' + key()).value = p[key()]; this.#clamp(); };
     let pending = false;                                             // some drawings are slow enough to draw once per frame
     const redraw = (whole) => { save(); if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; if (whole) this.#refresh(); else this.#draw(); }); };
-    view.onpointerdown = (e) => { if (!this.#curve.length) return; this.#drag = { x: e.offsetX, y: e.offsetY, d: p.distanceMm, o: p[key()] }; view.setPointerCapture(e.pointerId); };
+    // only the outlined part can be picked up
+    const over = (e) => { const b = this.#hit; return !!b && e.offsetX >= b[0] - 6 && e.offsetX <= b[2] + 6 && e.offsetY >= b[1] - 6 && e.offsetY <= b[3] + 6; };
+    const hint = (on) => { view.style.cursor = this.#drag ? 'grabbing' : on ? 'grab' : ''; this.#$('handle').classList.toggle('over', on || !!this.#drag); };
+    view.onpointerleave = () => hint(false);
+    view.onpointerdown = (e) => { if (!this.#curve.length || !over(e)) return; this.#drag = { x: e.offsetX, y: e.offsetY, d: p.distanceMm, o: p[key()] }; view.setPointerCapture(e.pointerId); hint(true); };
     view.onpointermove = (e) => {
-      if (!this.#drag) return;
+      if (!this.#drag) { hint(over(e)); return; }
       const k = this.#scale.k, dx = (e.offsetX - this.#drag.x) / k, dy = (this.#drag.y - e.offsetY) / k;
       if (this.#scale.array) { slide(this.#drag.o + dx); move(this.#drag.d + dy); } else { move(this.#drag.d + dx); slide(this.#drag.o + dy); }
       redraw(false);
     };
-    view.onpointerup = () => { if (this.#drag) this.#update(); this.#drag = null; };    // then redo the curves
+    view.onpointerup = (e) => { if (!this.#drag) return; this.#update(); this.#drag = null; hint(over(e)); };    // then redo the curves
     const fromGraph = (e) => {
       const i = e.offsetX < graph.clientWidth / 2 ? 0 : 1, q = this.#plots[i], n = q.lo + (e.offsetX - q.left) / (q.right - q.left) * (q.hi - q.lo);
       if (i) slide(n); else move(n);

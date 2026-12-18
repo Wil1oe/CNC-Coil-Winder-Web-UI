@@ -83,6 +83,8 @@ A rough estimate for the selected bobbin, with a cut-away showing field lines an
   force along the coil axis (against gap) and the sideways force on the coil (against its position across the array). Drag the
   coil in the drawing, or click a graph.
 
+The part you can move is outlined in the drawing with a **drag** label; the other part is marked fixed.
+
 Every piece has two forces: along the coil axis, and sideways. Set **Off the axis** (or drag the piece) to move it off-centre;
 inside the bore the offset is limited to the clearance. For the iron plate and plunger the sideways figure is the roughest: the
 plate uses the coil's field over its face, the plunger a simple magnetisation in each direction.
