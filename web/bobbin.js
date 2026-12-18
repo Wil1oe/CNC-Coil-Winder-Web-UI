@@ -1,6 +1,6 @@
 // The printed bobbin parts and the wound coils as CAD solids (OpenCascade through replicad). `r` is the replicad module, already given its kernel.
 // Frame: the rod is the x axis, +y is the wire groove. A bobbin half has x = 0 at the middle of the winding.
-import { FLANGE, CLAMP, PEG_R, PEG_LEN } from './coil.js';
+import { FLANGE, CLAMP, PEG_R, PEG_LEN, CONVEX, cornerArcs } from './coil.js';
 
 const box = (r, x0, x1, y0, y1, z0, z1) => r.makeBox([x0, y0, z0], [x1, y1, z1]);
 const rod = (r, radius, x0, x1, y = 0, z = 0) => r.makeCylinder(radius, x1 - x0, [x0, y, z], [1, 0, 0]);
@@ -19,9 +19,17 @@ function groove(r, s, x0, x1) {
 }
 
 /** Barrel cross-section in (y, z): the same outline the wire is wound on, with a flat at the top. */
-function barrel(r, s, x0, x1) {
+function barrel(r, s, x0, x1, h = 0) {
   let d;
-  if (s.shape === 'circle') return rod(r, s.radiusMm, x0, x1);
+  if (s.shape === 'circle') return rod(r, s.radiusMm + h, x0, x1);
+  if (CONVEX.includes(s.shape)) {                                          // straight edges joined by arcs, pushed out by h
+    for (const a of cornerArcs(s, h)) {
+      d = d ? d.lineTo(a.p0) : r.draw(a.p0);
+      if (a.r > 0.01) d = d.threePointsArcTo(a.p1, a.mid);                // a sharp corner has p0 = p1
+    }
+    return d.close().sketchOnPlane('YZ', x0).extrude(x1 - x0);
+  }
+  if (h) s = { ...s, insetMm: s.insetMm + h, filletMm: s.filletMm + h };
   const n = s.sides, f = s.filletMm, a = s.insetMm, half = Math.PI / n, rc = (a - f) / Math.cos(half);
   if (a - f < 0.05) return rod(r, a, x0, x1);                              // fully rounded: a circle
   const at = (k, g, rad) => { const c = 2 * Math.PI * k / n + half; return [rc * Math.cos(c) + rad * Math.cos(g), rc * Math.sin(c) + rad * Math.sin(g)]; };
@@ -39,7 +47,7 @@ export function halfSolid(r, s, side, which) {
   const mid = s.lengthMm / 2, F = mid + FLANGE, C = F + CLAMP, R = s.outer;
   let body = rod(r, R, mid, C);
   if (!s.bare) body = body.fuse(barrel(r, s, 0, mid));
-  const top = which === 'top', big = R + Math.max(s.radiusMm || 0, s.insetMm || 0) * 2 + 5;
+  const top = which === 'top', big = 3 * R + 5;
   body = body.cut(rod(r, s.ri, -1, C + 1)).intersect(box(r, -1, C + 1, top ? 0 : -big, top ? big : 0, -big, big));
   for (const sz of [-1, 1]) body = body.cut(box(r, F, C + 1, top ? s.seat : -R - 1, top ? R + 1 : -s.seat, sz > 0 ? s.step : -R - 1, sz > 0 ? R + 1 : -s.step));
   for (const z of [-s.boltZ, s.boltZ]) body = body.cut(r.makeCylinder(1.7, 2 * R + 2, [F + CLAMP / 2, -R - 1, z], [0, 1, 0]));   // M3 through holes
@@ -58,7 +66,7 @@ export function spacerSolid(r, s) {
 /** The wound wire as one solid: the barrel outline grown by the winding build, minus the barrel. It starts at the left flange. */
 export function coilSolid(r, s) {
   const x0 = -s.lengthMm / 2, x1 = x0 + s.widthMm, h = s.buildMm;
-  const outer = barrel(r, { ...s, radiusMm: s.radiusMm + h, insetMm: s.insetMm + h, filletMm: s.filletMm + h }, x0, x1);
+  const outer = barrel(r, s, x0, x1, h);
   return outer.cut(s.bare ? rod(r, s.rodMm / 2, x0 - 1, x1 + 1) : barrel(r, s, x0 - 1, x1 + 1));
 }
 

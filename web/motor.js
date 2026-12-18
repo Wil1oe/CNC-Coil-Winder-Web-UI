@@ -2,18 +2,42 @@
 // coil links is found over half an electrical period, fitted with odd harmonics, and everything else follows from that: force and
 // torque = current x d(flux)/d(position), back-EMF = d(flux)/dt. SI units inside; millimetres in the inputs.
 import { MU0, HALBACH, blockField, coilElectrics, inductance } from './force.js';
+import { insulatedDiameterMm } from './coil.js';
 
 export const DEFAULT_MOTOR = {
   type: 'axial', rotor: 'outrunner', magnets: 'halbach', discs: 1, stator: 'air', toothRadiusMm: 4, bsat: 1.6,
   radiusMm: 40,                 // axial: coil centre radius; radial: the magnets' air-gap face
   gapMm: 1,                     // magnet face to winding (or iron tooth tip)
   magnetWidthMm: 6, fillPct: 80, magnetThickMm: 5, magnetDepthMm: 20, br: 1.32,
+  autoShape: 'motor',           // 'motor': the coil shape follows the motor; 'bobbin': the bobbin is left as drawn
+  coilGapMm: 1.5, coilCornerMm: 3,         // axial: space between neighbouring coils; finished corner radius
+  coilLengthMm: 20, coilHeightMm: 12,      // radial: finished coil along the shaft, and across (round the circle)
   coils: 12, rpm: 100, volts: 12, ampLimit: 2, ambientC: 20, drive: 'sine', advanceDeg: 0,
 };
 
 const TAU = 2 * Math.PI, HARMONICS = [1, 3, 5, 7, 9], SAMPLES = 12;
 const add = (a, b, k = 1) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** The bobbin shape that makes the finished coil (barrel plus winding) fill its place in the motor, or { error }.
+ *  Axial: a trapezoid filling one sector of the ring between the magnets' inner and outer radius, minus the gap to its neighbours.
+ *  Radial: a rounded rectangle of the finished length (along the shaft) and height (across). Returns a patch for the design. */
+/** Insulated wire diameter of a design (mm). */
+export const insulatedFor = (design) => design.insulatedMm || insulatedDiameterMm(design.awg);
+export function coilShapeFor(p, design) {
+  const wire = design.insulatedMm || insulatedDiameterMm(design.awg), h = (+design.layers || 0) * wire, round = (x) => Math.round(x * 100) / 100;
+  const corner = round(Math.max(0, p.coilCornerMm - h));                  // the winding adds h to the barrel's corner radius
+  if (!(p.coilCornerMm >= 0)) return { error: 'the corner radius must be 0 or more' };
+  if (p.type === 'axial') {
+    const a = Math.PI / p.coils, t = Math.tan(a), c = Math.cos(a), r0 = p.radiusMm - p.magnetDepthMm / 2, r1 = p.radiusMm + p.magnetDepthMm / 2, side = (p.coilGapMm / 2 + h) / c;
+    const inner = 2 * ((r0 + h) * t - side), outer = 2 * ((r1 - h) * t - side), height = p.magnetDepthMm - 2 * h;
+    if (!(p.coils >= 3) || !(r0 > 0) || !(inner > 0 && outer > 0 && height > 0)) return { error: `the winding (${h.toFixed(1)} mm thick) does not fit its sector: use fewer layers, thinner wire, a smaller gap or fewer coils` };
+    return { shape: 'trapezoid', trapInnerMm: round(inner), trapOuterMm: round(outer), trapHeightMm: round(height), filletMm: corner };
+  }
+  const length = p.coilLengthMm - 2 * h, height = p.coilHeightMm - 2 * h;
+  if (!(length > 0 && height > 0)) return { error: `the winding (${h.toFixed(1)} mm thick) is thicker than the coil is long or high` };
+  return { shape: 'rect', rectLengthMm: round(length), rectHeightMm: round(height), filletMm: corner };
+}
 
 /** Magnet count and size that fit a whole number of periods round the circle. */
 export function rotorLayout(p) {
@@ -214,7 +238,10 @@ export function solveMotor(design, p) {
   }
   // do neighbouring coils fit?
   const inner = p.type === 'axial' ? p.radiusMm : p.rotor === 'inrunner' ? p.radiusMm + p.gapMm : p.radiusMm - p.gapMm - el.width;
-  const overlap = 2 * el.outer - 2 * inner * Math.sin(Math.PI / p.coils);
+  // the finished width of the coil across the ring, against the room between neighbours
+  const build = el.outer - el.surface, across = design.shape === 'trapezoid' ? (design.trapInnerMm + design.trapOuterMm) / 2 + 2 * build
+    : design.shape === 'rect' ? design.rectHeightMm + 2 * build : 2 * el.outer;
+  const overlap = across - (design.shape === 'trapezoid' ? 2 * p.radiusMm * Math.tan(Math.PI / p.coils) : 2 * (p.type === 'axial' ? p.radiusMm : inner) * Math.sin(Math.PI / p.coils));
   const notes = [];
   if (overlap > 0) notes.push(`neighbouring coils overlap by ${overlap.toFixed(1)} mm: use fewer coils, a larger radius or a thinner winding`);
   if (!balanced) {

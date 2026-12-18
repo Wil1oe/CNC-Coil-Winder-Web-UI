@@ -11,6 +11,8 @@ const cases = [
   ['round default', {}, 8, 0.45], ['no barrel', { radiusMm: 4 }, 8, 0.45], ['1mm wall', { radiusMm: 5 }, 8, 0.2], ['big round', { radiusMm: 25, layers: 5 }, 8, 0.45],
   ['triangle small', { shape: 'polygon', sides: 3, insetMm: 5, filletMm: 0.5 }, 8, 0.45], ['square sharp', { shape: 'polygon', sides: 4, insetMm: 12, filletMm: 0 }, 8, 1.1],
   ['hex fully round', { shape: 'polygon', sides: 6, insetMm: 14, filletMm: 14 }, 8, 2.7], ['pentagon big', { shape: 'polygon', sides: 5, insetMm: 18, filletMm: 4 }, 8, 0.45],
+  ['trapezoid', { shape: 'trapezoid', trapInnerMm: 15, trapOuterMm: 25, trapHeightMm: 20, filletMm: 3 }, 8, 0.45], ['trapezoid sharp', { shape: 'trapezoid', trapInnerMm: 10, trapOuterMm: 22, trapHeightMm: 18, filletMm: 0 }, 8, 0.45],
+  ['rounded rect', { shape: 'rect', rectLengthMm: 20, rectHeightMm: 14, filletMm: 3 }, 8, 0.45], ['square rect', { shape: 'rect', rectLengthMm: 14, rectHeightMm: 14, filletMm: 0 }, 8, 0.45],
   ['24 sides', { shape: 'polygon', sides: 24, insetMm: 10, filletMm: 2 }, 8, 0.45], ['rod 4', { radiusMm: 3 }, 4, 0.45], ['rod 12', { radiusMm: 10 }, 12, 0.45], ['short', { lengthMm: 2 }, 8, 0.45],
 ];
 for (const [name, design, rod, wire] of cases) {

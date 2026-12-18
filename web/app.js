@@ -84,6 +84,7 @@ function changed(e) {
 bobbinsUi.addEventListener('coil-change', (e) => changed(e.detail));
 bobbinsUi.addEventListener('coil-simulate', (e) => { const what = { from: 'coil', settings: e.detail.settings }; if (exportTo(what)) use(e.detail.settings, e.detail.sequence); });
 motorUi.addEventListener('motor-simulate', (e) => { if (exportTo({ from: 'motor', design: e.detail.design, total: e.detail.coils, done: 0, size: 0 })) loadBatch(); });
+motorUi.addEventListener('motor-shape', (e) => bobbinsUi.patchDesign(e.detail));
 setupUi.addEventListener('machine-change', machineChanged);
 setupUi.addEventListener('machine-command', (e) => { if (sim) last.command(e.detail.kind); });
 

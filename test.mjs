@@ -18,7 +18,8 @@ execFileSync('gcc', ['-O1', '-I' + path.join(fw, 'host_test/stubs'), '-I' + path
 const machine = { timer_hz: 1e6, mp_max: 2048, steps_per_rev: 800, carriage_steps_per_mm: 800 };
 
 // geometry: the sampled outline has the perimeter the formula says, for circles and rounded polygons with an offset
-for (const d of [{ shape: 'circle', radiusMm: 12 }, { shape: 'polygon', sides: 4, insetMm: 10, filletMm: 3 }, { shape: 'polygon', sides: 6, insetMm: 9, filletMm: 0 }]) {
+for (const d of [{ shape: 'circle', radiusMm: 12 }, { shape: 'polygon', sides: 4, insetMm: 10, filletMm: 3 }, { shape: 'polygon', sides: 6, insetMm: 9, filletMm: 0 },
+  { shape: 'trapezoid', trapInnerMm: 15, trapOuterMm: 25, trapHeightMm: 20, filletMm: 3 }, { shape: 'trapezoid', trapInnerMm: 12, trapOuterMm: 12, trapHeightMm: 20, filletMm: 0 }, { shape: 'rect', rectLengthMm: 20, rectHeightMm: 14, filletMm: 3 }]) {
   for (const h of [0, 2]) {
     const p = outline(d, h, 4000); let len = 0; p.forEach((a, i) => { const b = p[(i + 1) % p.length]; len += Math.hypot(b[0] - a[0], b[1] - a[1]); });
     assert.ok(Math.abs(len - (perimeterMm(d) + 2 * Math.PI * h)) < 0.05, `perimeter of ${d.shape} h=${h}: ${len}`);
@@ -55,6 +56,8 @@ function run(design) {
 }
 run({ shape: 'circle', radiusMm: 12, awg: 24, lengthMm: 10, layers: 3, velocityMmS: 300 });
 run({ shape: 'polygon', sides: 4, insetMm: 10, filletMm: 2, awg: 18, lengthMm: 12, layers: 2, velocityMmS: 300 });   // thick wire: carriage faster than one step per spindle step
+run({ shape: 'trapezoid', trapInnerMm: 14, trapOuterMm: 24, trapHeightMm: 18, filletMm: 2, awg: 26, lengthMm: 10, layers: 3, velocityMmS: 200 });
+run({ shape: 'rect', rectLengthMm: 20, rectHeightMm: 14, filletMm: 3, awg: 28, lengthMm: 8, layers: 2, velocityMmS: 200 });
 run({ shape: 'polygon', sides: 3, insetMm: 8, filletMm: 1, awg: 32, lengthMm: 4, layers: 4, spindleDir: 0, velocityMmS: 200 });
 // wall: none (wound on the 8 mm rod, round only) or at least 1 mm
 for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ radiusMm: 4.5 }, false], [{ radiusMm: 5 }, true], [{ shape: 'polygon', insetMm: 5, filletMm: 1 }, true], [{ shape: 'polygon', insetMm: 4, filletMm: 1 }, false]]) {
@@ -240,6 +243,19 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
   for (const o of [{ discs: 2 }, { stator: 'iron' }, { type: 'radial' }, { type: 'radial', rotor: 'inrunner' }, { drive: 'dc' }]) {
     const r = M.solveMotor(design, { ...p, ...o });
     assert.ok(!r.errors.length && r.emfPeak > 0 && Number.isFinite(r.axialPeak), JSON.stringify(o));
+  }
+  // the coil shape follows the motor: it fills its sector, and a wire build that does not fit is refused
+  {
+    const t = M.coilShapeFor(p, design), h = design.layers * M.insulatedFor(design);
+    assert.equal(t.shape, 'trapezoid');
+    assert.ok(t.trapInnerMm > 0 && t.trapInnerMm < 60, `inner ${t.trapInnerMm}`);
+    assert.ok(t.trapOuterMm > t.trapInnerMm && Math.abs(t.trapHeightMm + 2 * h - p.magnetDepthMm) < 0.02);
+    const dense = M.solveMotor({ ...design, ...t }, p);
+    assert.ok(!dense.errors.length && dense.notes.every((n) => !/overlap/.test(n)), JSON.stringify(dense.notes));
+    assert.ok(M.coilShapeFor({ ...p, coils: 90 }, design).error, 'too many coils for the winding');
+    const r = M.coilShapeFor({ ...p, type: 'radial' }, design);
+    assert.equal(r.shape, 'rect'); assert.ok(Math.abs(r.rectLengthMm + 2 * h - p.coilLengthMm) < 0.02 && Math.abs(r.rectHeightMm + 2 * h - p.coilHeightMm) < 0.02);
+    assert.ok(!M.solveMotor({ ...design, ...r }, { ...p, type: 'radial' }).errors.length);
   }
   console.log(`motor ok: ${(s.torque * 1000).toFixed(1)} mNm, ${s.kv.toFixed(0)} rpm/V`);
 }

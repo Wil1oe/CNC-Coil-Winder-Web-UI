@@ -46,7 +46,7 @@
   body.view{grid-template-areas:'bar' 'sub' 'force'}
   body.motor #sub,body.setup #sub,body.sim #sub,body.view #sub,body.sim coil-bobbins,body.view coil-bobbins{display:none}
   body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine),
-  body.motor coil-bobbins::part(coil),body.motor coil-bobbins::part(winding),body.motor coil-bobbins::part(machine),
+  body.motor coil-bobbins::part(coil),body.motor coil-bobbins::part(machine),
   body.motor coil-bobbins::part(simulate),
   body:not(.setup):not(.motor):not(.force) coil-bobbins::part(machine){display:none}
   body.sim{grid-template-areas:'bar' 'sub' 'test'} body.sim #test{display:grid}

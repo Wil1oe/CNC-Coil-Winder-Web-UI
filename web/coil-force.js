@@ -149,7 +149,7 @@ class CoilForce extends HTMLElement {
     const warn = [...s.notes];
     if (el.density > 8) warn.push(`current density ${el.density.toFixed(0)} A/mm²: only for short pulses`);
     if (el.tempC > 130) warn.push('the estimated temperature is above common enamel ratings');
-    if (d.shape === 'polygon') warn.push(`polygon treated as a circle of the same perimeter (radius ${(perimeterMm(d) / 2 / Math.PI).toFixed(1)} mm)`);
+    if (d.shape !== 'circle') warn.push(`${d.shape === 'polygon' ? 'polygon' : d.shape === 'rect' ? 'rectangle' : 'trapezoid'} treated as a circle of the same perimeter (radius ${(perimeterMm(d) / 2 / Math.PI).toFixed(1)} mm)`);
     this.#$('fresult').innerHTML =
       (p.target === 'none' ? '' : p.target === 'halbach'
         ? `<h2>Force at ${p.distanceMm.toFixed(1)} mm gap</h2><div style="font-size:24px">${fmt(Math.abs(F))}N</div><div>along the coil axis${word ? ': ' + piece + word : ''}</div>` +

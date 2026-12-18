@@ -11,11 +11,11 @@
 // Attribute:  storage-key - localStorage key the inputs are kept in (default 'coilJob').
 // The host must serve /sim/scurve.js (the simulator's S-curve generator) and, for the exports, /vendor/replicad and /vendor/opencascade.
 import { sCurveSteps } from '/sim/scurve.js';
-import { buildSequence, outline, DEFAULT_DESIGN, DEFAULT_JOB, END, roomFor, newLengthMm, rodEndMm } from './coil.js';
+import { buildSequence, outline, CONVEX, clearanceMm, roundedConvex, DEFAULT_DESIGN, DEFAULT_JOB, END, roomFor, newLengthMm, rodEndMm } from './coil.js';
 import { cadRun, download } from './cad.js';
 import { BASE_CSS, v } from './theme.js';
 
-const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
+const NUMS = ['radiusMm', 'sides', 'insetMm', 'filletMm', 'trapInnerMm', 'trapOuterMm', 'trapHeightMm', 'rectLengthMm', 'rectHeightMm', 'awg', 'insulatedMm', 'lengthMm', 'layers', 'velocityMmS', 'jerk', 'accMax', 'acc0', 'offsetSps', 'spindleDir'];
 const JOB = ['offsetMm', 'spacerMm', 'rodMm', 'rodLengthMm', 'reachMm', 'railStartMm', 'railLengthMm', 'maxRadiusMm', 'moveMmS', 'moveJerk', 'moveAccMax', 'moveAcc0'];
 
 const CSS = `
@@ -59,11 +59,17 @@ const HTML = `
   </section>
   <section part="bobbin" id="s-bobbin">
   <h2 id="btitle">Bobbin</h2>
-  <label>Shape <select id="shape"><option value="circle">circle</option><option value="polygon">polygon</option></select></label>
+  <label>Shape <select id="shape"><option value="circle">circle</option><option value="polygon">polygon</option><option value="trapezoid">trapezoid</option><option value="rect">rounded rectangle</option></select></label>
   <label class="circle">Radius (mm) <input id="radiusMm" type="number" step="0.5" min="2"></label>
   <label class="polygon">Sides <input id="sides" type="number" min="3" max="24"></label>
   <label class="polygon">Inset radius (mm) <input id="insetMm" type="number" step="0.5" min="3"></label>
-  <label class="polygon">Corner fillet (mm) <input id="filletMm" type="number" step="0.5" min="0"></label>
+  <label class="polygon trapezoid rect">Corner radius (mm) <input id="filletMm" type="number" step="0.5" min="0"></label>
+  <label class="trapezoid" title="the edge nearest the motor axis">Inner width (mm) <input id="trapInnerMm" type="number" step="0.1" min="1"></label>
+  <label class="trapezoid" title="the edge furthest from the motor axis">Outer width (mm) <input id="trapOuterMm" type="number" step="0.1" min="1"></label>
+  <label class="trapezoid">Height (mm) <input id="trapHeightMm" type="number" step="0.1" min="1"></label>
+  <label class="rect" title="along the shaft of the motor">Length (mm) <input id="rectLengthMm" type="number" step="0.1" min="1"></label>
+  <label class="rect" title="across the coil">Height (mm) <input id="rectHeightMm" type="number" step="0.1" min="1"></label>
+  <div class="hint" id="shapeNote"></div>
   <svg id="section" viewBox="-30 -30 60 60"></svg>
   <div class="hint">Cross-section. Drag the dot on the line to size the bobbin, the gold dot to set the fillet.</div>
   </section>
@@ -135,6 +141,11 @@ class CoilBobbins extends HTMLElement {
   get sequence() { return this.#seq; }
   get selected() { return this.#selected; }
   get design() { return { ...this.#design }; }
+  /** Changes some fields of the selected bobbin (the motor tab sets its shape this way). */
+  patchDesign(patch) {
+    if (!this.#settings || Object.entries(patch).every(([k, x]) => this.#design[k] === x)) return;
+    Object.assign(this.#design, patch); this.#fill(); this.#rebuild();
+  }
 
   get #key() { return this.getAttribute('storage-key') || 'coilJob'; }
   get #design() { return this.#settings.bobbins[this.#selected]; }
@@ -206,16 +217,22 @@ class CoilBobbins extends HTMLElement {
   }
 
   #drawSection() {
-    const svg = this.#$('section'), d = this.#design, built = this.#seq?.bobbins[this.#selected], circle = d.shape === 'circle';
-    for (const c of ['circle', 'polygon']) for (const l of this.#root.querySelectorAll('label.' + c)) l.hidden = (c === 'circle') !== circle;
-    const wire = built?.stats?.wireMm || 0, outer = (built?.stats?.outerMm || (circle ? d.radiusMm : d.insetMm * 1.4)) || 20;
+    const svg = this.#$('section'), d = this.#design, built = this.#seq?.bobbins[this.#selected], circle = d.shape === 'circle', convex = CONVEX.includes(d.shape);
+    for (const l of this.#root.querySelectorAll('#s-bobbin label[class]')) l.hidden = !l.classList.contains(d.shape);
+    const wire = built?.stats?.wireMm || 0, outer = (built?.stats?.outerMm || (circle ? d.radiusMm : convex ? 20 : d.insetMm * 1.4)) || 20;
     if (!this.#drag) this.#view = Math.max(15, outer * 1.25);
-    const view = this.#view, px = view / 130;
+    const view = this.#view, px = view / 130, note = this.#$('shapeNote');
     svg.setAttribute('viewBox', `${-view} ${-view} ${2 * view} ${2 * view}`); svg.replaceChildren();
-    if (!(circle ? d.radiusMm > 0 : d.sides >= 3 && d.insetMm > 0 && d.filletMm >= 0 && d.filletMm <= d.insetMm)) return;
+    note.textContent = '';
+    if (convex) {
+      const dims = d.shape === 'rect' ? [d.rectLengthMm, d.rectHeightMm] : [d.trapInnerMm, d.trapOuterMm, d.trapHeightMm];
+      if (!(dims.every((x) => x > 0) && d.filletMm >= 0 && roundedConvex(d).ok)) return;
+      note.textContent = `Up is the groove side. The rod sits ${(clearanceMm(d) * 2).toFixed(1)} mm from every side.`;
+    } else if (!(circle ? d.radiusMm > 0 : d.sides >= 3 && d.insetMm > 0 && d.filletMm >= 0 && d.filletMm <= d.insetMm)) return;
     if (built?.coil) svgAdd(svg, 'path', { d: path(outline(d, d.layers * wire)), class: 'coil' });
     svgAdd(svg, 'path', { d: path(outline(d, 0)), class: 'barrel', 'stroke-width': px });
     svgAdd(svg, 'circle', { cx: 0, cy: 0, r: this.#settings.rodMm / 2 || 4, class: 'hole' });
+    if (convex) return;                                                // sized by the numbers (or by the motor), not by dragging
     const dot = (x, y, cls, name) => svgAdd(svg, 'circle', { cx: x, cy: -y, r: 5 * px, class: cls, 'data-h': name });
     const size = circle ? d.radiusMm : d.insetMm;
     svgAdd(svg, 'line', { x1: 0, y1: 0, x2: size, y2: 0, class: 'size', 'stroke-width': px }); dot(size, 0, 'size', 'size');

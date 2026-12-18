@@ -1,12 +1,13 @@
 // <coil-motor>: a rough three-phase BLDC built from one bobbin design. Inputs, the motor seen along its axis with the rotor
 // turning, torque / back-EMF graphs and the numbers. Set .design to a bobbin from <coil-bobbins>.
+// Event 'motor-shape': {shape, ...fields}, the bobbin shape the motor wants (the page applies it to the selected bobbin).
 // Event 'motor-simulate', from the "Export to simulator" button: {design, coils}, the coil and how many the motor needs.
 import { BASE_CSS, themeValue, v } from './theme.js';
-import { DEFAULT_DESIGN } from './coil.js';
-import { DEFAULT_MOTOR, solveMotor } from './motor.js';
+import { DEFAULT_DESIGN, outline, CONVEX } from './coil.js';
+import { DEFAULT_MOTOR, solveMotor, coilShapeFor } from './motor.js';
 
-const TEXT = ['type', 'rotor', 'magnets', 'stator', 'drive'];
-const NUM = ['discs', 'toothRadiusMm', 'bsat', 'radiusMm', 'gapMm', 'magnetWidthMm', 'fillPct', 'magnetThickMm', 'magnetDepthMm', 'br', 'coils', 'rpm', 'volts', 'ampLimit', 'ambientC', 'advanceDeg'];
+const TEXT = ['type', 'rotor', 'magnets', 'stator', 'drive', 'autoShape'];
+const NUM = ['discs', 'toothRadiusMm', 'bsat', 'radiusMm', 'gapMm', 'magnetWidthMm', 'fillPct', 'magnetThickMm', 'magnetDepthMm', 'br', 'coils', 'coilGapMm', 'coilCornerMm', 'coilLengthMm', 'coilHeightMm', 'rpm', 'volts', 'ampLimit', 'ambientC', 'advanceDeg'];
 const fmt = (n) => { const a = Math.abs(n); if (a < 1e-12) return '0 '; for (const [m, s] of [[1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n']]) if (a >= m || m === 1e-9) return `${(n / m).toPrecision(3)} ${s}`; };
 
 const CSS = `
@@ -16,6 +17,7 @@ const CSS = `
   canvas{display:block;width:100%;height:100%}
   #rotorBox{height:440px} .graphs{display:flex;flex-direction:column;gap:12px;height:440px;min-width:0} .graphs .box{flex:1;min-height:0}
   #pause{position:absolute;right:8px;top:8px;margin:0}
+  .col{display:flex;flex-direction:column;gap:12px;min-width:0}
   .panel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:12px;align-items:start}
   #simulate{width:100%;margin:10px 0 0;padding:10px;background:${v('go')};color:${v('go-text')};border:0;font-weight:700}
   .big{font-size:24px} #result h2:not(:first-child){margin-top:12px;border-radius:0;border-top:1px solid ${v('line')}}
@@ -28,6 +30,7 @@ const HTML = `
     <div class="graphs"><div class="box"><canvas id="g1"></canvas></div><div class="box"><canvas id="g2"></canvas></div></div>
   </div>
   <div class="panel" part="panel">
+    <div class="col">
     <section part="motor">
       <h2>Motor</h2>
       <label>Flux <select id="f_type"><option value="axial">axial</option><option value="radial">normal (radial)</option></select></label>
@@ -39,6 +42,18 @@ const HTML = `
       <label data-for="stator:iron">Iron saturation (T) <input id="f_bsat" type="number" step="0.1"></label>
       <label>Coils (×3) <input id="f_coils" type="number" step="3" min="3" title="Each one is the selected bobbin"></label>
     </section>
+    <section part="coil-shape">
+      <h2>Coil shape</h2>
+      <label>Shape <select id="f_autoShape"><option value="motor">follows the motor</option><option value="bobbin">as the bobbin is</option></select></label>
+      <div data-for="autoShape:motor">
+      <label data-for="type:axial">Gap between coils (mm) <input id="f_coilGapMm" type="number" step="0.5" min="0"></label>
+      <label data-for="type:radial">Length along the shaft (mm) <input id="f_coilLengthMm" type="number" step="0.5"></label>
+      <label data-for="type:radial">Height across (mm) <input id="f_coilHeightMm" type="number" step="0.5"></label>
+      <label>Corner radius (mm) <input id="f_coilCornerMm" type="number" step="0.5" min="0"></label>
+      </div>
+      <div class="hint" id="shapeInfo"></div>
+    </section>
+    </div>
     <section part="magnets">
       <h2>Magnets</h2>
       <label><span id="radiusLabel">Radius (mm)</span> <input id="f_radiusMm" type="number" step="1"></label>
@@ -66,7 +81,7 @@ const HTML = `
 const fit = (c) => { const r = window.devicePixelRatio || 1, w = c.parentNode.clientWidth, h = c.parentNode.clientHeight; c.width = w * r; c.height = h * r; const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return [g, w, h]; };
 
 class CoilMotor extends HTMLElement {
-  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #s = null; #timer = 0; #frame = 0; #x = 0; #last = 0; #paused = false; #plots = [];
+  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #used = this.#design; #s = null; #timer = 0; #frame = 0; #x = 0; #last = 0; #paused = false; #plots = [];
 
   constructor() {
     super();
@@ -120,7 +135,14 @@ class CoilMotor extends HTMLElement {
     for (const l of this.#root.querySelectorAll('[data-for]')) { const [k, want] = l.dataset.for.split(':'); l.hidden = String(p[k]) !== want; }
     this.#$('radiusLabel').textContent = p.type === 'axial' ? 'Coil circle radius (mm)' : 'Air-gap radius (mm)';
     this.#$('depthLabel').textContent = p.type === 'axial' ? 'Magnet radial length (mm)' : 'Magnet axial length (mm)';
-    const s = solveMotor(this.#design, p);
+    const want = p.autoShape === 'motor' ? coilShapeFor(p, this.#design) : null;
+    this.#$('shapeInfo').innerHTML = want?.error ? `<span class="err">${want.error}</span>` : want ? `The bobbin is ${want.shape === 'trapezoid' ? `a trapezoid ${want.trapInnerMm} to ${want.trapOuterMm} mm wide and ${want.trapHeightMm} mm high` : `a rounded rectangle ${want.rectLengthMm} by ${want.rectHeightMm} mm`}; the finished coil fills the space.`
+      : 'The bobbin keeps the shape drawn on the left.';
+    if (want && !want.error && Object.entries(want).some(([k, x]) => this.#design[k] !== x)) {
+      this.dispatchEvent(new CustomEvent('motor-shape', { bubbles: true, composed: true, detail: want }));
+    }
+    this.#used = want && !want.error ? { ...this.#design, ...want } : this.#design;
+    const s = solveMotor(this.#used, p);                              // the page changes the bobbin and it comes back through .design
     this.#s = s.errors.length ? null : s;
     this.#$('simulate').disabled = !this.#s;
     this.#$('result').innerHTML = this.#s ? this.#report(s) : `<h2>Motor</h2><div class="err">${s.errors.join('<br>')}</div>`;
@@ -150,6 +172,7 @@ class CoilMotor extends HTMLElement {
     const [g, w, h] = fit(this.#$('rotorView')), s = this.#s, p = this.#p, c = (n) => themeValue(this, n);
     if (!s) { g.clearRect(0, 0, w, h); return; }
     const { pp, count, width } = s.layout, el = s.el, x = this.#x, phi = x / pp, axial = p.type === 'axial', inward = p.rotor === 'inrunner';
+    const d = this.#used, build = el.outer - el.surface;
     const R = p.radiusMm, T = p.magnetThickMm, D = p.magnetDepthMm, coil0 = inward ? R + p.gapMm : R - p.gapMm - el.width;
     const outer = axial ? R + Math.max(D / 2, el.outer) : inward ? Math.max(coil0 + el.width, R) : R + T;
     const k = Math.min(w, h - 36) / (2 * outer * 1.06), cx = w / 2, cy = (h - 18) / 2;
@@ -179,7 +202,13 @@ class CoilMotor extends HTMLElement {
       const level = s.I > 0 ? Math.abs(i) / s.I : 0;
       g.save(); g.translate(cx, cy); g.rotate(a);
       g.beginPath();
-      if (axial) { g.arc(R * k, 0, el.outer * k, 0, 7); g.arc(R * k, 0, el.surface * k, 0, 7, true); }
+      if (axial && d.shape === 'trapezoid') {
+        // the finished coil: the bobbin's outline pushed out by the winding, its middle at the coil radius, pointing outward
+        const ring = outline(d, build, 90), mid = (Math.min(...ring.map((q) => q[0])) + Math.max(...ring.map((q) => q[0]))) / 2;
+        ring.forEach(([u, v], j) => g[j ? 'lineTo' : 'moveTo']((R + u - mid) * k, v * k)); g.closePath();
+        const hole = outline(d, 0, 90); hole.forEach(([u, v], j) => g[j ? 'lineTo' : 'moveTo']((R + u - mid) * k, v * k)); g.closePath();
+      } else if (axial) { g.arc(R * k, 0, el.outer * k, 0, 7); g.arc(R * k, 0, el.surface * k, 0, 7, true); }
+      else if (d.shape === 'rect') { const half = (d.rectHeightMm / 2 + build) * k; g.rect(coil0 * k, -half, el.width * k, 2 * half); }
       else g.rect(coil0 * k, -el.outer * k, el.width * k, 2 * el.outer * k);
       g.fillStyle = colours[coil.phase]; g.globalAlpha = .15 + .65 * level; g.fill('evenodd'); g.globalAlpha = 1;
       g.strokeStyle = colours[coil.phase]; g.lineWidth = 1.5; g.stroke();

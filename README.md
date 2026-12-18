@@ -53,7 +53,8 @@ The export button on the Coil and Motor design tabs loads the designed coils int
 many at a time as fit on the shaft. Before anything is exported, the last tab follows the bobbins on the Coil tab.
 
 ## What you set
-* Bobbin: circle (radius) or polygon (sides, inset radius, corner fillet), by number or by dragging the cross-section.
+* Bobbin: circle (radius), polygon (sides, inset radius, corner fillet), trapezoid (inner and outer width, height, corner radius) or
+  rounded rectangle (length along the shaft, height across, corner radius), by number or by dragging the cross-section.
   The barrel wall is at least 1 mm, or nothing: a round coil with a radius of half the rod diameter is wound on the rod.
 * Wire: AWG (insulated diameter is estimated; override it from your datasheet), coil length, layers.
 * Start offset from home, wire speed, spindle direction, S-curve limits.
@@ -132,7 +133,7 @@ inside the bore the offset is limited to the clearance. For the iron plate and p
 plate uses the coil's field over its face, the plunger a simple magnetisation in each direction.
 
 Inputs: supply voltage and current limit, air or iron core, piece or block sizes, magnet remanence, iron permeability and
-saturation. Every turn is a circular loop (polygons use the radius with the same perimeter). Block magnets use the exact field of
+saturation. Every turn is a circular loop (other shapes use the circle with the same perimeter). Block magnets use the exact field of
 a uniformly magnetised cuboid. Air-core and magnet results are the most reliable; with iron, expect errors of tens of percent.
 
 ## Motor design tab
@@ -143,6 +144,11 @@ A rough three-phase brushless motor where every stator coil is the selected bobb
 * **Magnets:** a continuous Halbach ring or alternating N-S. You give the radius and magnet width; a whole number of periods is
   fitted round the circle.
 * **Coils sit on:** air (coreless) or iron teeth.
+* **Coil shape:** made from the motor design. Axial flux gives a trapezoid that fills one sector of the stator (as in a wedge-coil
+  stator): it spans the magnet's radial length and one coil pitch less a gap you set, so changing the coil count, circle radius or
+  magnet length redraws it. Normal (radial) flux gives a rounded rectangle with the length along the shaft and the height across,
+  both set here with a corner radius. The wire, layers and winding length stay editable in the bobbin panel. Choose "as the bobbin
+  is" to keep whatever shape you set there.
 * **Drive:** three-phase AC locked to the back-EMF, with phase advance, or constant current in one coil.
 * **Results:** torque and ripple, back-EMF, KV, the winding order of the coils, current the supply can drive at that speed, copper
   loss, and the force across the gap.
