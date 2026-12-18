@@ -63,6 +63,7 @@ if (sim) {
   viewUi.addEventListener('view-batch', (e) => { const m = loaded; m.done = Math.max(0, Math.min(m.total - 1, m.done + e.detail.step * m.size)); loadBatch(); });
   $('tabLast').textContent = 'View';
   bobbinsUi.exportLabel = motorUi.exportLabel = 'Export to machine ▶';
+  bobbinsUi.exportWip = motorUi.exportWip = true;   // hardware is not connected yet
 }
 
 $('tabCoil').onclick = () => showTab('coil'); $('tabMotor').onclick = () => showTab('motor'); $('tabSetup').onclick = () => showTab('setup'); $('tabLast').onclick = () => showTab('last');

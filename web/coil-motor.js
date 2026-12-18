@@ -19,6 +19,8 @@ const CSS = `
   #pause{position:absolute;right:8px;top:8px;margin:0}
   .col{display:flex;flex-direction:column;gap:12px;min-width:0}
   .panel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:12px;align-items:start}
+  #simulate.wip{position:relative;background:#c9bfae;color:#7a6f60;text-decoration:line-through;cursor:not-allowed}
+  #simulate.wip::after{content:'WIP';position:absolute;top:-7px;right:8px;background:#b8860b;color:#fff;font-size:10px;font-weight:700;letter-spacing:.08em;padding:1px 6px;border-radius:3px;text-decoration:none}
   #simulate{width:100%;margin:10px 0 0;padding:10px;background:${v('go')};color:${v('go-text')};border:0;font-weight:700}
   .big{font-size:24px} #result h2:not(:first-child){margin-top:12px;border-radius:0;border-top:1px solid ${v('line')}}
   @media(max-width:1100px){.drawings,.panel{grid-template-columns:minmax(0,1fr)}}
@@ -81,7 +83,7 @@ const HTML = `
 const fit = (c) => { const r = window.devicePixelRatio || 1, w = c.parentNode.clientWidth, h = c.parentNode.clientHeight; c.width = w * r; c.height = h * r; const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return [g, w, h]; };
 
 class CoilMotor extends HTMLElement {
-  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #used = this.#design; #s = null; #timer = 0; #frame = 0; #x = 0; #last = 0; #paused = false; #plots = [];
+  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #used = this.#design; #s = null; #wip = false; #timer = 0; #frame = 0; #x = 0; #last = 0; #paused = false; #plots = [];
 
   constructor() {
     super();
@@ -118,6 +120,7 @@ class CoilMotor extends HTMLElement {
   disconnectedCallback() { cancelAnimationFrame(this.#frame); }
   get design() { return { ...this.#design }; }
   set exportLabel(text) { this.#$('simulate').textContent = text; }
+  set exportWip(on) { const b = this.#$('simulate'); b.classList.toggle('wip', on); b.title = on ? 'Work in progress: exporting to the machine does not work yet' : ''; if (on) b.disabled = true; this.#wip = on; }
   set design(d) {
     const next = { ...DEFAULT_DESIGN, ...d };
     if (JSON.stringify(next) === JSON.stringify(this.#design)) return;
@@ -144,7 +147,7 @@ class CoilMotor extends HTMLElement {
     this.#used = want && !want.error ? { ...this.#design, ...want } : this.#design;
     const s = solveMotor(this.#used, p);                              // the page changes the bobbin and it comes back through .design
     this.#s = s.errors.length ? null : s;
-    this.#$('simulate').disabled = !this.#s;
+    this.#$('simulate').disabled = this.#wip || !this.#s;
     this.#$('result').innerHTML = this.#s ? this.#report(s) : `<h2>Motor</h2><div class="err">${s.errors.join('<br>')}</div>`;
     this.#paint();                                                   // after the report: it can change the width
   }

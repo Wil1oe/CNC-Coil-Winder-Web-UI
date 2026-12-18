@@ -35,6 +35,8 @@ const CSS = `
   .size{stroke:${v('accent')};fill:${v('accent')}} .fillet{fill:${v('highlight')}} [data-h]{cursor:grab}
   #msg{color:${v('muted')}} #stats{line-height:1.75}
   #simulate{width:100%;margin:10px 0 0;padding:10px;background:${v('go')};color:${v('go-text')};border:0;font-weight:700}
+  #simulate.wip{position:relative;background:#c9bfae;color:#7a6f60;text-decoration:line-through;cursor:not-allowed}
+  #simulate.wip::after{content:'WIP';position:absolute;top:-7px;right:8px;background:#b8860b;color:#fff;font-size:10px;font-weight:700;letter-spacing:.08em;padding:1px 6px;border-radius:3px;text-decoration:none}
   .exports button{width:100%;margin:4px 0;padding:10px;background:${v('accent')};color:${v('go-text')};border:0;font-weight:700}
 `;
 
@@ -113,7 +115,7 @@ const svgAdd = (parent, tag, attrs) => { const e = document.createElementNS(NS, 
 const path = (pts) => 'M' + pts.map(([a, b]) => `${a.toFixed(2)},${(-b).toFixed(2)}`).join('L') + 'Z';
 
 class CoilBobbins extends HTMLElement {
-  #root; #settings; #selected = 0; #seq = null; #view = 30; #drag = null; #timer = 0; #exporting = false;
+  #root; #settings; #selected = 0; #seq = null; #view = 30; #drag = null; #timer = 0; #exporting = false; #wip = false;
   #machine = { timer_hz: 1000000, mp_max: 2048, steps_per_rev: 800, carriage_steps_per_mm: 800 };
 
   constructor() {
@@ -134,6 +136,7 @@ class CoilBobbins extends HTMLElement {
   }
 
   set exportLabel(text) { this.#$('simulate').textContent = text; }
+  set exportWip(on) { const b = this.#$('simulate'); b.classList.toggle('wip', on); b.title = on ? 'Work in progress: exporting to the machine does not work yet' : ''; if (on) b.disabled = true; this.#wip = on; }
   get machine() { return this.#machine; }
   set machine(m) { this.#machine = m; if (this.#seq) this.#rebuild(); }
   get settings() { return structuredClone(this.#settings); }
@@ -183,7 +186,7 @@ class CoilBobbins extends HTMLElement {
     localStorage[this.#key] = JSON.stringify(this.#settings);
     this.#seq = buildSequence(this.#settings.bobbins, this.#settings, this.#machine, sCurveSteps);
     this.#drawList(); this.#drawShaft(); this.#drawSection(); this.#drawStats(); this.#drawExports();
-    this.#$('simulate').disabled = !this.#seq.steps.length;
+    this.#$('simulate').disabled = this.#wip || !this.#seq.steps.length;
     this.#emit('coil-change');
   }
   #emit(name) {
