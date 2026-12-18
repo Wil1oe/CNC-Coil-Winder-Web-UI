@@ -1,7 +1,7 @@
 // <coil-motor>: a rough three-phase BLDC built from one bobbin design. Inputs, the motor seen along its axis with the rotor
 // turning, torque / back-EMF graphs and the numbers. Set .design to a bobbin from <coil-bobbins>.
 // Event 'motor-shape': {shape, ...fields}, the bobbin shape the motor wants (the page applies it to the selected bobbin).
-// Event 'motor-simulate', from the "Export to simulator" button: {design, coils}, the coil and how many the motor needs.
+// Event 'motor-simulate', from the "Export to sim" button: {design, coils}, the coil and how many the motor needs.
 import { BASE_CSS, themeValue, v } from './theme.js';
 import { DEFAULT_DESIGN, outline, CONVEX } from './coil.js';
 import { DEFAULT_MOTOR, solveMotor, coilShapeFor } from './motor.js';
@@ -74,7 +74,7 @@ const HTML = `
       <label>Supply voltage (V) <input id="f_volts" type="number" step="0.5"></label>
       <label>Current limit (A) <input id="f_ampLimit" type="number" step="0.1" title="peak per phase"></label>
       <label>Ambient (°C) <input id="f_ambientC" type="number" step="1"></label>
-      <button id="simulate" disabled>Export to simulator ▶</button>
+      <button id="simulate" disabled>Export to sim ▶</button>
       <div class="hint">Winds this motor's coils in the firmware simulator, as many at a time as fit on the shaft.</div>
     </section>
     <section id="result" part="result" style="padding-top:0"></section>

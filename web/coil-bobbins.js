@@ -7,7 +7,7 @@
 //   assign), sequence (result of buildSequence), selected (bobbin number from 0), design (the selected bobbin).
 //             exportLabel (set: the text of the export button).
 // Events:     'coil-change', after any change. detail: {settings, sequence, selected, design}.
-//             'coil-simulate', from the "Export to simulator" button, same detail. part=simulate is the button.
+//             'coil-simulate', from the "Export to sim" button, same detail. part=simulate is the button.
 // Attribute:  storage-key - localStorage key the inputs are kept in (default 'coilJob').
 // The host must serve /sim/scurve.js (the simulator's S-curve generator) and, for the exports, /vendor/replicad and /vendor/opencascade.
 import { sCurveSteps } from '/sim/scurve.js';
@@ -50,7 +50,7 @@ const HTML = `
   <div id="count" class="hint"></div>
   </div>
   <svg id="shaft" viewBox="0 0 145 40"></svg>
-  <button id="simulate" part="simulate" disabled>Export to simulator ▶</button>
+  <button id="simulate" part="simulate" disabled>Export to sim ▶</button>
   </section>
   <section part="coil" id="s-coil">
   <h2>Coil</h2>
