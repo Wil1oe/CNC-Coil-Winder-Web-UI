@@ -31,6 +31,12 @@
   #player{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:6px;align-items:center;background:var(--coil-panel);border:1px solid var(--coil-line);padding:5px;border-radius:var(--coil-radius)}
   #player input[type=range]{flex:1;min-width:0} #player select{width:64px}
   #hud{position:absolute;top:8px;left:8px;right:140px;width:fit-content;background:var(--coil-panel);border:1px solid var(--coil-line);padding:4px 10px;border-radius:var(--coil-radius);white-space:pre-line;font-size:12px;pointer-events:none}
+  #veils{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+  .veil{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;background:color-mix(in srgb, var(--coil-panel) 35%, transparent);backdrop-filter:blur(6px);border:1px dashed var(--coil-muted);border-radius:var(--coil-radius);font-size:12px;color:var(--coil-text);text-align:center}
+  .veil.full{inset:0;border:0;border-radius:0;font-size:16px}
+  .veil small{color:var(--coil-muted)}
+  .dots::after{content:'';animation:dots 1.2s steps(1) infinite}
+  @keyframes dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
   #reset{position:absolute;top:8px;right:46px;margin:0;height:32px;padding:0 10px;z-index:1}
   #max{position:absolute;top:8px;right:8px;margin:0;width:32px;height:32px;padding:0;font-size:17px;z-index:1}
   main:not(.max) #time,main:not(.max) #live{display:none}
@@ -73,6 +79,7 @@
 <header><b>Firmware testing</b><span>Runs the firmware in a simulator. Not part of the final UI. Wiring, firmware and manual moves are on the Setup tab.</span></header>
 <main>
   <div id="view"></div>
+  <div id="veils"></div>
   <button id="reset" title="Back to the starting view">Reset view</button>
   <button id="max" title="Enlarge the 3D view">⤢</button>
   <div id="hud">Loading model…</div>

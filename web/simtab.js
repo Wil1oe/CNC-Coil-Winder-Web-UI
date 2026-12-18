@@ -128,7 +128,35 @@ const wireMat = new THREE.LineBasicMaterial({ color: themeValue(document.body, '
 const lead = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), wireMat); lead.frustumCulled = false; scene.add(lead);
 
 let shownBobbins = [];                                           // bobbins fitted to the model, each with its spacer
-function removeBobbins() { for (const { group } of shownBobbins) { scene.remove(group); group.traverse((o) => o.geometry?.dispose()); } shownBobbins = []; }
+/** A blurred panel over part of the 3D view while something loads; the dots cycle. */
+const veils = $('veils');
+function makeVeil(title, sub, full) {
+  const el = document.createElement('div'); el.className = 'veil' + (full ? ' full' : '');
+  el.innerHTML = `<b>${title}<span class="dots"></span></b>${sub ? `<small>${sub}</small>` : ''}`; veils.append(el); return el;
+}
+let pending = null;                                              // {list: [{el, b}]}: a blurred section over each bobbin whose parts are still being built
+function clearPending(p = pending) { if (!p || pending !== p) return; for (const { el } of p.list) el.remove(); pending = null; }
+function showPending(j) {
+  clearPending();
+  pending = { list: j.bobbins.map((b, i) => ({ el: makeVeil(`bobbin ${i + 1}`, 'loading', false), b })) }; return pending;
+}
+const corner = new THREE.Vector3();
+/** Puts each blurred section over where its bobbin will be, as the camera sees it. */
+function placeVeils() {
+  if (!pending) return;
+  const w = viewEl.clientWidth, h = viewEl.clientHeight;
+  for (const { el, b } of pending.list) {
+    const x0 = feedX + b.startMm - FLANGE - CLAMP, x1 = feedX + b.startMm + b.spec.lengthMm + FLANGE + CLAMP, r = b.spec.swing;
+    let l = Infinity, t = Infinity, rt = -Infinity, bt = -Infinity;
+    for (const x of [x0, x1]) for (const dy of [-r, r]) for (const dz of [-r, r]) {
+      corner.set(x, AXIS.y + dy, AXIS.z + dz).project(camera);
+      const px = (corner.x * .5 + .5) * w, py = (1 - (corner.y * .5 + .5)) * h;
+      l = Math.min(l, px); rt = Math.max(rt, px); t = Math.min(t, py); bt = Math.max(bt, py);
+    }
+    Object.assign(el.style, { left: l + 'px', top: t + 'px', width: rt - l + 'px', height: bt - t + 'px' });
+  }
+}
+function removeBobbins() { clearPending(); for (const { group } of shownBobbins) { scene.remove(group); group.traverse((o) => o.geometry?.dispose()); } shownBobbins = []; }
 function cadMesh(m, color) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(m.vertices, 3)); g.setIndex(m.triangles);
   const flat = g.toNonIndexed(); g.dispose(); flat.computeVertexNormals();
@@ -162,9 +190,10 @@ function addBobbin(d, c, startMm, phase, turn) {
 }
 /** The printed pieces and their hardware arrive from the CAD worker a moment after the windings. */
 async function addParts(mine, turn) {
-  const list = mine.parts, groups = shownBobbins.slice();
+  const list = mine.parts, groups = shownBobbins.slice(), wait = showPending(mine);
   let meshes;
-  try { ({ meshes } = await mine.meshes); } catch (e) { $('hud').textContent = e.message; return; }
+  try { ({ meshes } = await mine.meshes); } catch (e) { clearPending(wait); $('hud').textContent = e.message; return; }
+  clearPending(wait);
   if (shownBobbins[0] !== groups[0]) return;                               // other bobbins have been fitted since
   list.forEach((p, i) => {
     const b = mine.bobbins[p.index], holder = new THREE.Group(), mesh = cadMesh(meshes[i], p.kind === 'spacer' ? 0xc9d1d9 : COLORS[p.index % 3][p.half === 'top' ? 0 : 1]);
@@ -200,7 +229,9 @@ function contactPoint(ring, angle) {
   return best;
 }
 
+const modelVeil = renderer ? makeVeil('Loading', 'the winder model', true) : null;
 if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
+  modelVeil.remove();
   scene.add(gltf.scene); applySpindleEndShift(scene, sanitize);
   const get = (n) => scene.getObjectByName(sanitize(n));
   carriage = get('carriage_group'); screw = get('lead-screw_29'); spindle = SPINDLE.map(get).filter(Boolean);
@@ -229,7 +260,7 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
   // each switch gets a material of its own, so it can flash when it trips
   switches = ['Limit-Switch_16', 'Limit-Switch_Right_18'].map((n) => { const meshes = []; get(n)?.traverse((o) => { if (o.isMesh) { o.material = std(0x3a8f5a); meshes.push(o); } }); return meshes; });
   $('hud').textContent = 'Model ready'; fitMachine(); framed = false;
-}, undefined, (e) => { $('hud').textContent = 'Model failed to load: ' + e.message; });
+}, undefined, (e) => { modelVeil.remove(); $('hud').textContent = 'Model failed to load: ' + e.message; });
 
 // ---------------------------------------------------------------- simulation: send, follow the timeline, replay
 const emptyTL = () => ({ t: [], x: [], a: [], p: [], o: [], d: [] });
@@ -511,7 +542,7 @@ function frame(now) {
   if (renderer) {
     const w = viewEl.clientWidth, h = viewEl.clientHeight, size = renderer.getSize(new THREE.Vector2());
     if (w && h && (size.x !== w || size.y !== h || !framed)) { renderer.setSize(w, h); frameView(w, h); }
-    renderer.render(scene, camera);
+    renderer.render(scene, camera); placeVeils();
   }
   requestAnimationFrame(frame);
 }
