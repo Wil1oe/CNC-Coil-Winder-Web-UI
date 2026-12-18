@@ -5,19 +5,23 @@
 <title>Coil designer</title>
 <style>
   *{box-sizing:border-box} [hidden]{display:none!important}
-  body{margin:0;display:grid;grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob test';height:100vh;
+  body{margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:56px auto minmax(0,1fr);grid-template-areas:'bar' 'sub' 'bob';height:100vh;
     background:var(--coil-bg);color:var(--coil-text);font:var(--coil-font)}
+  /* the Coil tab holds two pages: winding and force */
+  #sub{grid-area:sub;display:flex;gap:4px;padding:10px 20px 0}
+  #sub button{width:110px;margin:0} #sub button.sel{background:var(--coil-sel);color:var(--coil-go-text)}
   #bar{grid-area:bar;display:flex;align-items:stretch;gap:6px;padding:0 24px;background:var(--coil-panel);border-bottom:1px solid var(--coil-line)}
   #bar b{align-self:center;font-size:17px;margin-right:36px;color:var(--coil-accent)}
-  #bar button{width:130px;margin:0;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0} #bar button.sel{border-bottom-color:var(--coil-accent);font-weight:600}
+  #bar button{min-width:130px;white-space:nowrap;padding:0 14px;margin:0;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0} #bar button.sel{border-bottom-color:var(--coil-accent);font-weight:600}
   coil-bobbins{grid-area:bob;overflow:auto;padding:16px 20px;min-width:0}
-  /* everything on the right is for testing the firmware, not for designing: framed and labelled as such */
-  #test{grid-area:test;display:flex;flex-direction:column;min-height:0;margin:16px 16px 16px 0;border:2px dashed var(--coil-muted);border-radius:8px;overflow:hidden;
+  /* testing the firmware is not designing: framed and labelled as such */
+  #test{grid-area:test;display:none;grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:auto minmax(0,1fr);min-height:0;margin:16px;border:2px dashed var(--coil-muted);border-radius:8px;overflow:hidden;
     background:repeating-linear-gradient(135deg,transparent 0 9px,color-mix(in srgb,var(--coil-muted) 7%,transparent) 9px 18px),color-mix(in srgb,var(--coil-muted) 14%,var(--coil-bg))}
-  #test>header{padding:9px 14px;background:var(--coil-text);color:var(--coil-panel)}
+  #test>header{grid-column:1/-1;padding:9px 14px;background:var(--coil-text);color:var(--coil-panel)}
   #test>header b{display:block;letter-spacing:.16em;text-transform:uppercase;font-size:13px} #test>header span{font-size:12px;opacity:.8}
-  main{flex:none;height:360px;position:relative;min-width:0;margin:10px 10px 0;border:1px solid var(--coil-line);border-radius:6px;overflow:hidden;background:var(--coil-inset)}
-  aside.r{flex:1;min-height:0;overflow:auto;padding:4px 10px 10px}
+  main{position:relative;min-width:0;min-height:0;margin:10px;border:1px solid var(--coil-line);border-radius:6px;overflow:hidden;background:var(--coil-inset)}
+  aside.r{min-height:0;overflow:auto;padding:4px 10px 10px 0}
+  #loaded{margin:0 0 8px}
   h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--coil-muted);margin:14px 0 6px}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
   select{font:inherit;width:110px;background:var(--coil-input-bg);color:var(--coil-input-text);border:1px solid var(--coil-btn-line);border-radius:var(--coil-radius);padding:2px 4px}
@@ -26,36 +30,38 @@
   #view{position:absolute;inset:0} canvas{display:block}
   #player{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:6px;align-items:center;background:var(--coil-panel);border:1px solid var(--coil-line);padding:5px;border-radius:var(--coil-radius)}
   #player input[type=range]{flex:1;min-width:0} #player select{width:64px}
-  #hud{position:absolute;top:8px;left:8px;right:48px;width:fit-content;background:var(--coil-panel);border:1px solid var(--coil-line);padding:4px 10px;border-radius:var(--coil-radius);white-space:pre-line;font-size:12px;pointer-events:none}
+  #hud{position:absolute;top:8px;left:8px;right:140px;width:fit-content;background:var(--coil-panel);border:1px solid var(--coil-line);padding:4px 10px;border-radius:var(--coil-radius);white-space:pre-line;font-size:12px;pointer-events:none}
+  #reset{position:absolute;top:8px;right:46px;margin:0;height:32px;padding:0 10px;z-index:1}
   #max{position:absolute;top:8px;right:8px;margin:0;width:32px;height:32px;padding:0;font-size:17px;z-index:1}
   main:not(.max) #time,main:not(.max) #live{display:none}
   #backdrop{position:fixed;inset:0;z-index:10;background:color-mix(in srgb, var(--coil-text) 22%, transparent);backdrop-filter:blur(8px)}
   main.max{position:fixed;inset:10vh 10vw;height:auto;margin:0;z-index:11;box-shadow:0 24px 80px #0006}
   .hint{color:var(--coil-muted)}
-  coil-force{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
-  body.force{grid-template-columns:340px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob force'}
-  coil-motor{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
-  body.motor{grid-template-columns:340px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);grid-template-areas:'bar bar' 'bob force'}
-  body.motor #test{display:none}
-  body.motor coil-bobbins::part(coil),body.motor coil-bobbins::part(winding),body.motor coil-bobbins::part(machine){display:none}
-  body.force #test{display:none}
-  body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine){display:none}
+  coil-force,coil-motor{grid-area:force;min-width:0;padding:16px 20px;overflow:auto}
+  body.force,body.motor{grid-template-columns:340px minmax(0,1fr);grid-template-areas:'bar bar' 'sub sub' 'bob force'}
+  body.motor #sub,body.sim #sub,body.sim coil-bobbins{display:none}
+  body.force coil-bobbins::part(coil),body.force coil-bobbins::part(winding),body.force coil-bobbins::part(machine),
+  body.motor coil-bobbins::part(coil),body.motor coil-bobbins::part(winding),body.motor coil-bobbins::part(machine),
+  body.motor coil-bobbins::part(simulate){display:none}
+  body.sim{grid-template-areas:'bar' 'sub' 'test'} body.sim #test{display:grid}
   .err{color:var(--coil-err)} .warn{color:var(--coil-warn)} .ok{color:var(--coil-ok)}
   pre{background:var(--coil-panel);border:1px solid var(--coil-line);padding:8px;border-radius:var(--coil-radius);max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap}
   progress{width:100%}
-  @media(max-width:1100px){body,body.force,body.motor{grid-template-columns:minmax(0,1fr);height:auto}
-    body{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'test'} body.force,body.motor{grid-template-rows:56px auto auto;grid-template-areas:'bar' 'bob' 'force'}
-    #test{margin:0 16px 16px}}
+  @media(max-width:1100px){body{height:auto}
+    body.force,body.motor{grid-template-columns:minmax(0,1fr);grid-template-areas:'bar' 'sub' 'bob' 'force'}
+    #test{grid-template-columns:minmax(0,1fr)} main{height:420px} aside.r{padding-left:10px}}
 </style>
 </head>
 <body>
-<header id="bar"><b>◎ Coil designer</b><button id="tabWind" class="sel">Winding</button><button id="tabForce">Force</button><button id="tabMotor">Motor design</button></header>
+<header id="bar"><b>◎ Coil designer</b><button id="tabCoil" class="sel">Coil</button><button id="tabMotor">Motor design</button><button id="tabTest">Firmware testing</button></header>
+<nav id="sub"><button id="subWind" class="sel">Winding</button><button id="subForce">Force</button></nav>
 <coil-bobbins></coil-bobbins>
 <div id="backdrop" hidden></div>
 <div id="test">
 <header><b>Firmware testing</b><span>Runs the firmware in a simulator. Not part of the final UI.</span></header>
 <main>
   <div id="view"></div>
+  <button id="reset" title="Back to the starting view">Reset view</button>
   <button id="max" title="Enlarge the 3D view">⤢</button>
   <div id="hud">Loading model…</div>
   <div id="player">
@@ -66,8 +72,9 @@
 </main>
 <aside class="r">
   <h2>Simulation</h2>
+  <div id="loaded"></div>
   <label>Run <select id="runMode" style="width:190px"><option value="all">all bobbins</option><option value="step">one at a time</option></select></label>
-  <button id="run" class="go" disabled>▶ Wind it</button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop">■ End session</button>
+  <button id="run" class="go" disabled>▶ Wind it</button><button id="batch" class="go" hidden></button><button id="next" class="go" hidden>▶ Next bobbin</button><button id="stop">■ End session</button>
   <progress id="progress" max="1" value="0"></progress>
   <div id="phase" class="hint"></div>
   <div id="result"></div>

@@ -113,8 +113,17 @@ those figures as the roughest.
 One `coil_profile_t` (shown on the page; downloadable as JSON, C header or UART frame). The wire speed is held constant by
 setting the spindle speed once per layer. On a polygon the speed still varies within each turn.
 
+## Tabs
+
+* **Coil:** the Winding and Force pages for the bobbins on the shaft.
+* **Motor design:** see above.
+* **Firmware testing:** runs the firmware in the simulator, with the run options and the structs it receives.
+
+**Export to simulator** (on the Coil and Motor design tabs) loads the designed coils and switches to Firmware testing. From the
+Motor design tab, the motor's coils are wound in batches, as many at a time as fit on the shaft; press **Next batch** after each.
+Before anything is exported, the testing tab follows the bobbins on the Coil tab.
+
 ## 3D view
-The simulator's winder seen from straight above: the spindle, the printed bobbins and spacers (added when the simulation starts)
-and a see-through placeholder for the wire feed on its carriage. The rest of the machine is hidden. Drag to pan and scroll to
-zoom; **⤢** enlarges the view over the page. The playback follows the pin signals the firmware produced. The simulation is
-slower than real time: homing alone takes several minutes.
+
+The whole machine, with the bobbins and a see-through placeholder for the wire feed on its carriage. Drag to turn it; it cannot be
+dragged out of place or zoomed. **Reset view** returns to the starting angle and ⤢ enlarges it.

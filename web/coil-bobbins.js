@@ -5,7 +5,8 @@
 //
 // Properties: machine (the firmware's {timer_hz, mp_max, steps_per_rev, carriage_steps_per_mm}), settings (all inputs; read or
 //   assign), sequence (result of buildSequence), selected (bobbin number from 0), design (the selected bobbin).
-// Event:      'coil-change', after any change. detail: {settings, sequence, selected, design}.
+// Events:     'coil-change', after any change. detail: {settings, sequence, selected, design}.
+//             'coil-simulate', from the "Export to simulator" button, same detail. part=simulate is the button.
 // Attribute:  storage-key - localStorage key the inputs are kept in (default 'coilJob').
 // The host must serve /sim/scurve.js (the simulator's S-curve generator) and, for the exports, /vendor/replicad and /vendor/opencascade.
 import { sCurveSteps } from '/sim/scurve.js';
@@ -32,6 +33,7 @@ const CSS = `
   .coil{fill:${v('copper')};opacity:.75} .barrel{fill:${v('core')};stroke:${v('metal')}} .hole{fill:${v('inset')}}
   .size{stroke:${v('accent')};fill:${v('accent')}} .fillet{fill:${v('highlight')}} [data-h]{cursor:grab}
   #msg{color:${v('muted')}} #stats{line-height:1.75}
+  #simulate{width:100%;margin:10px 0 0;padding:10px;background:${v('go')};color:${v('go-text')};border:0;font-weight:700}
   .exports button{width:100%;margin:4px 0;padding:10px;background:${v('accent')};color:${v('go-text')};border:0;font-weight:700}
 `;
 
@@ -45,6 +47,7 @@ const HTML = `
   <div id="count" class="hint"></div>
   </div>
   <svg id="shaft" viewBox="0 0 145 40"></svg>
+  <button id="simulate" part="simulate" disabled>Export to simulator ▶</button>
   </section>
   <section part="coil" id="s-coil">
   <h2>Coil</h2>
@@ -151,6 +154,7 @@ class CoilBobbins extends HTMLElement {
     this.#$('add').onclick = () => { const s = this.#settings, lengthMm = newLengthMm(s.bobbins, s); if (lengthMm) { s.bobbins.push({ ...DEFAULT_DESIGN, lengthMm }); this.#select(s.bobbins.length - 1); } };
     this.#$('copy').onclick = () => { const s = this.#settings; if (roomFor(s.bobbins, s, this.#design)) { s.bobbins.splice(this.#selected + 1, 0, { ...this.#design }); this.#select(this.#selected + 1); } };
     this.#$('del').onclick = () => { const s = this.#settings; if (s.bobbins.length > 1) { s.bobbins.splice(this.#selected, 1); this.#select(Math.max(0, this.#selected - 1)); } };
+    this.#$('simulate').onclick = () => this.#emit('coil-simulate');
     this.#$('exportBobbins').onclick = () => this.#export('bobbins.zip', this.#seq.parts);
     this.#$('exportCoils').onclick = () => this.#export('coils.zip', this.#seq.coils);
     this.#wireSection();
@@ -166,7 +170,11 @@ class CoilBobbins extends HTMLElement {
     localStorage[this.#key] = JSON.stringify(this.#settings);
     this.#seq = buildSequence(this.#settings.bobbins, this.#settings, this.#machine, sCurveSteps);
     this.#drawList(); this.#drawShaft(); this.#drawSection(); this.#drawStats(); this.#drawExports();
-    this.dispatchEvent(new CustomEvent('coil-change', { bubbles: true, composed: true,
+    this.#$('simulate').disabled = !this.#seq.steps.length;
+    this.#emit('coil-change');
+  }
+  #emit(name) {
+    this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true,
       detail: { settings: this.settings, sequence: this.#seq, selected: this.#selected, design: this.design } }));
   }
 

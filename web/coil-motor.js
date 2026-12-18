@@ -1,5 +1,6 @@
 // <coil-motor>: a rough three-phase BLDC built from one bobbin design. Inputs, the motor seen along its axis with the rotor
 // turning, torque / back-EMF graphs and the numbers. Set .design to a bobbin from <coil-bobbins>.
+// Event 'motor-simulate', from the "Export to simulator" button: {design, coils}, the coil and how many the motor needs.
 import { BASE_CSS, themeValue, v } from './theme.js';
 import { DEFAULT_DESIGN } from './coil.js';
 import { DEFAULT_MOTOR, solveMotor } from './motor.js';
@@ -16,6 +17,7 @@ const CSS = `
   #rotorBox{height:440px} .graphs{display:flex;flex-direction:column;gap:12px;height:440px;min-width:0} .graphs .box{flex:1;min-height:0}
   #pause{position:absolute;right:8px;top:8px;margin:0}
   .panel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr);gap:12px;align-items:start}
+  #simulate{width:100%;margin:10px 0 0;padding:10px;background:${v('go')};color:${v('go-text')};border:0;font-weight:700}
   .big{font-size:24px} #result h2:not(:first-child){margin-top:12px;border-radius:0;border-top:1px solid ${v('line')}}
   @media(max-width:1100px){.drawings,.panel{grid-template-columns:minmax(0,1fr)}}
 `;
@@ -55,6 +57,8 @@ const HTML = `
       <label>Supply voltage (V) <input id="f_volts" type="number" step="0.5"></label>
       <label>Current limit (A) <input id="f_ampLimit" type="number" step="0.1" title="peak per phase"></label>
       <label>Ambient (°C) <input id="f_ambientC" type="number" step="1"></label>
+      <button id="simulate" disabled>Export to simulator ▶</button>
+      <div class="hint">Winds this motor's coils in the firmware simulator, as many at a time as fit on the shaft.</div>
     </section>
     <section id="result" part="result" style="padding-top:0"></section>
   </div>`;
@@ -80,6 +84,7 @@ class CoilMotor extends HTMLElement {
         const e = this.#$('f_' + k); e.value = p[k] ?? '';
         e.oninput = () => { p[k] = TEXT.includes(k) ? e.value : e.value === '' ? NaN : +e.value; this.#update(); };
       }
+      this.#$('simulate').onclick = () => this.dispatchEvent(new CustomEvent('motor-simulate', { bubbles: true, composed: true, detail: { design: this.design, coils: p.coils } }));
       this.#$('pause').onclick = () => { this.#paused = !this.#paused; this.#$('pause').textContent = this.#paused ? '▶' : '❚❚'; };
       // fires when the tab is shown, and when the width changes
       new ResizeObserver(() => (this.#s ? this.#paint() : this.#update())).observe(this);
@@ -116,6 +121,7 @@ class CoilMotor extends HTMLElement {
     this.#$('depthLabel').textContent = p.type === 'axial' ? 'Magnet radial length (mm)' : 'Magnet axial length (mm)';
     const s = solveMotor(this.#design, p);
     this.#s = s.errors.length ? null : s;
+    this.#$('simulate').disabled = !this.#s;
     this.#$('result').innerHTML = this.#s ? this.#report(s) : `<h2>Motor</h2><div class="err">${s.errors.join('<br>')}</div>`;
     this.#paint();                                                   // after the report: it can change the width
   }

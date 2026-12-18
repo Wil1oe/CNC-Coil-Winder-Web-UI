@@ -7,41 +7,83 @@ import { themeValue } from './theme.js';
 import { OrbitControls } from '/sim/vendor/three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from '/sim/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { applySpindleEndShift, SPINDLE_END_PARTS, SPINDLE_END_SHIFT_MM } from '/sim/modelmods.js';
-import { buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
-import { sequenceHeader, outline, END, FLANGE, CLAMP, ROD_LENGTH_MM, REACH_MM, RAIL_START_MM, RAIL_LENGTH_MM } from './coil.js';
+import { sCurveSteps, buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
+import { sequenceHeader, buildSequence, MAX_BOBBINS, outline, END, FLANGE, CLAMP, ROD_LENGTH_MM, REACH_MM, RAIL_START_MM, RAIL_LENGTH_MM } from './coil.js';
 
 const $ = (id) => document.getElementById(id);
 // the design lives in <coil-bobbins>; the page follows it
 const bobbinsUi = document.querySelector('coil-bobbins'), forceUi = document.querySelector('coil-force'), motorUi = document.querySelector('coil-motor');
 let settings = null, seq = null, status = null;
 
-const TABS = { tabWind: '', tabForce: 'force', tabMotor: 'motor' };
-for (const [id, mode] of Object.entries(TABS)) $(id).onclick = () => {
-  for (const [other, m] of Object.entries(TABS)) { $(other).classList.toggle('sel', other === id); if (m) document.body.classList.toggle(m, m === mode); }
+// three tabs; the Coil tab has a winding and a force page
+let tab = 'coil', page = 'wind';
+function showTab(next, nextPage = page) {
+  tab = next; page = nextPage;
+  const mode = tab === 'coil' ? (page === 'force' ? 'force' : '') : tab === 'motor' ? 'motor' : 'sim';
+  for (const m of ['force', 'motor', 'sim']) document.body.classList.toggle(m, m === mode);
   forceUi.hidden = mode !== 'force'; motorUi.hidden = mode !== 'motor';
-};
+  for (const [id, on] of [['tabCoil', tab === 'coil'], ['tabMotor', tab === 'motor'], ['tabTest', tab === 'test'], ['subWind', page === 'wind'], ['subForce', page === 'force']]) $(id).classList.toggle('sel', on);
+  if (tab !== 'test') maximise(false);
+}
+$('tabCoil').onclick = () => showTab('coil'); $('tabMotor').onclick = () => showTab('motor'); $('tabTest').onclick = () => showTab('test');
+$('subWind').onclick = () => showTab('coil', 'wind'); $('subForce').onclick = () => showTab('coil', 'force');
 $('runMode').value = localStorage.coilRunMode || 'all';
 $('runMode').onchange = () => { localStorage.coilRunMode = $('runMode').value; };
 
 // ---------------------------------------------------------------- structs
 let fitted3d = '';                                              // the view is re-framed when the machine's measurements change
 const machineKey = () => [settings.rodLengthMm, settings.railStartMm, settings.railLengthMm, settings.reachMm].join();
+// What the simulator has loaded: settings + seq. It follows the designer until something is exported to it.
+let live = null, loaded = null;                                  // loaded: {from: 'coil'} or {from: 'motor', design, total, done, size}
 function changed(e) {
-  ({ settings, sequence: seq } = e);
+  live = e;
   forceUi.design = e.design;
   motorUi.design = e.design;
+  if (!loaded) use(e.settings, e.sequence);
+}
+function use(nextSettings, nextSeq) {
+  settings = nextSettings; seq = nextSeq;
   if (!seq.errors.some((m) => /rod|reach|rail/.test(m))) { fitMachine(); if (fitted3d !== machineKey()) { fitted3d = machineKey(); framed = false; } }
   const short = (a) => `[${a.length}] ${a.slice(0, 6).join(', ')}${a.length > 6 ? ', …, ' + a.slice(-2).join(', ') : ''}`;
   $('struct').textContent = seq.steps.map((st) => `// ${st.type === 'wind' ? `coil ${st.index + 1}: coil_profile_t` : `move to bobbin ${st.index + 1}: carriage_profile_t`}\n` +
     Object.entries(st.coil || st.move).map(([k, v]) => `${k.padEnd(22)} ${Array.isArray(v) ? short(v) : v}`).join('\n')).join('\n\n');
-  buttons();
+  describe(); buttons();
+}
+function describe() {
+  const n = seq.bobbins.length, m = loaded?.from === 'motor' ? loaded : null;
+  const what = m ? `Motor coils: ${m.total} needed, ${m.done} wound. ${m.done >= m.total ? 'All done.' : job?.finished ? `Unload these, then wind the other ${m.total - m.done} in the next batch${Math.ceil((m.total - m.done) / m.size) > 1 ? 'es' : ''}.` : `This batch: ${n} (${n > 1 ? `coils ${m.done + 1} to ${m.done + n}` : `coil ${m.done + 1}`}), ${Math.ceil(m.total / m.size)} batches of up to ${m.size}.`}`
+    : loaded ? `${n} bobbin${n > 1 ? 's' : ''} exported from the Coil tab.` : `Following the Coil tab: ${n} bobbin${n > 1 ? 's' : ''}.`;
+  $('loaded').innerHTML = what + seq.errors.map((e) => `<div class="err">${e}</div>`).join('');
+}
+/** The next shaft-load of a motor's coils. */
+function loadBatch() {
+  const m = loaded, build = (count) => {
+    const s = { ...structuredClone(live.settings), bobbins: Array.from({ length: count }, () => ({ ...m.design })) };
+    return [s, buildSequence(s.bobbins, s, bobbinsUi.machine, sCurveSteps)];
+  };
+  let count = Math.min(m.size || MAX_BOBBINS, m.total - m.done), built = build(count);
+  while (count > 1 && built[1].errors.length) built = build(--count);      // as many as the shaft, the reach and the layer count allow
+  m.size ||= count;
+  use(...built);
+}
+function exportToSimulator(what) {
+  if (job?.live) { showTab('test'); $('result').insertAdjacentHTML('afterbegin', '<div class="warn">A run is still going: press "End session" first, then export again.</div>'); return; }
+  job = null; removeBobbins(); $('result').textContent = ''; play.t = 0; play.playing = false;
+  loaded = what;
+  showTab('test');
 }
 bobbinsUi.addEventListener('coil-change', (e) => changed(e.detail));
+bobbinsUi.addEventListener('coil-simulate', (e) => { exportToSimulator({ from: 'coil' }); if (loaded?.from === 'coil') use(e.detail.settings, e.detail.sequence); });
+motorUi.addEventListener('motor-simulate', (e) => { const m = { from: 'motor', design: e.detail.design, total: e.detail.coils, done: 0, size: 0 }; exportToSimulator(m); if (loaded === m) loadBatch(); });
 const busy = () => status && (status.state === 'building' || status.state === 'running');
 function buttons() {
   const ok = !!seq?.steps.length, active = !!job?.live;
   $('run').disabled = !ok || active || busy(); for (const id of ['dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
   $('next').hidden = !job?.waiting; $('next').disabled = busy();
+  const m = loaded?.from === 'motor' ? loaded : null;
+  $('batch').hidden = !(m && job?.finished && m.done < m.total); $('batch').disabled = busy();
+  if (m && !$('batch').hidden) $('batch').textContent = `▶ Next batch (${Math.floor(m.done / m.size) + 1} of ${Math.ceil(m.total / m.size)})`;
+  if (m && job?.finished) $('run').disabled = true;                   // this batch is wound: go on to the next
   if (job?.waiting) $('next').textContent = `▶ Next bobbin (${job.steps[job.i].index + 1} of ${job.bobbins.length})`;
 }
 $('dljson').onclick = () => download('coils.json', JSON.stringify({ settings, steps: seq.steps }, null, 1));
@@ -54,26 +96,33 @@ let renderer = null;
 try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(devicePixelRatio); viewEl.appendChild(renderer.domElement); }
 catch (e) { $('hud').textContent = 'WebGL unavailable: no 3D view. ' + e.message; }
 const scene = new THREE.Scene(); scene.background = new THREE.Color(themeValue(document.body, 'inset'));
-// seen from straight above (spindle across the screen, wire feed below it); no rotating
-const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000); camera.up.set(0, 0, -1);
-const controls = new OrbitControls(camera, renderer?.domElement || viewEl); controls.enableRotate = false;
-controls.mouseButtons.LEFT = THREE.MOUSE.PAN; controls.touches.ONE = THREE.TOUCH.PAN;
-let ends = [], framed = false;                                   // ends: the parts at both ends of the spindle
-/** Fits the spindle, the bobbins and the wire feed into the window, above the player. */
+// the whole machine from the front and above; it can be turned, but not dragged or zoomed
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
+const controls = new OrbitControls(camera, renderer?.domElement || viewEl); controls.enablePan = false; controls.enableZoom = false;
+const VIEW = new THREE.Vector3(0.3, 0.62, 0.72).normalize();
+let model = null, framed = false, home = true;                    // home: nobody has turned it yet
+/** Fits the machine into the window, above the player, seen from the current direction. */
 function frameView(w, h) {
-  const box = new THREE.Box3(new THREE.Vector3(90, 0, -100), new THREE.Vector3(330, 0, 62));
-  if (ends.length) { const b = new THREE.Box3(); for (const o of ends) b.expandByObject(o); box.min.x = b.min.x; box.max.x = b.max.x; }
-  const PLAYER = 52, unit = 1.04 * Math.max((box.max.x - box.min.x) / w, (box.max.z - box.min.z) / Math.max(1, h - PLAYER));   // mm per pixel
+  const box = new THREE.Box3();
+  if (model) box.setFromObject(model).expandByObject(feed); else box.set(new THREE.Vector3(0, -40, -100), new THREE.Vector3(400, 60, 60));
+  const mid = box.getCenter(new THREE.Vector3()), dir = home ? VIEW : camera.position.clone().sub(controls.target).normalize();
+  const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right);
+  let wide = 1, tall = 1;                                          // half sizes of the box as seen
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    const p = new THREE.Vector3(x, y, z).sub(mid); wide = Math.max(wide, Math.abs(p.dot(right))); tall = Math.max(tall, Math.abs(p.dot(up)));
+  }
+  const PLAYER = 52, unit = 1.05 * Math.max(2 * wide / w, 2 * tall / Math.max(1, h - PLAYER));   // mm per pixel
   camera.left = -w * unit / 2; camera.right = w * unit / 2; camera.top = h * unit / 2; camera.bottom = -h * unit / 2; camera.zoom = 1;
-  const x = (box.min.x + box.max.x) / 2, z = (box.min.z + box.max.z) / 2 + PLAYER * unit / 2;
-  camera.position.set(x, 800, z); controls.target.set(x, 0, z); camera.updateProjectionMatrix(); controls.update();
+  const target = mid.addScaledVector(up, -PLAYER * unit / 2);
+  controls.target.copy(target); camera.position.copy(target).addScaledVector(dir, 1500); camera.updateProjectionMatrix(); controls.update();
   framed = true;
 }
+controls.addEventListener('start', () => { home = false; });
+$('reset').onclick = () => { home = true; framed = false; };
 const maximise = (on) => { viewEl.parentElement.classList.toggle('max', on); $('backdrop').hidden = !on; $('max').textContent = on ? '✕' : '⤢'; $('max').title = on ? 'Close' : 'Enlarge the 3D view'; };
 $('max').onclick = () => maximise(!viewEl.parentElement.classList.contains('max'));
 $('backdrop').onclick = () => maximise(false);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') maximise(false); });
-for (const id of ['tabForce', 'tabMotor']) $(id).addEventListener('click', () => maximise(false));
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(200, 400, 300); scene.add(dl);
 scene.add(new THREE.GridHelper(800, 40, themeValue(document.body, 'line'), themeValue(document.body, 'line')).translateY(-35).translateX(200));
@@ -190,10 +239,7 @@ if (renderer) new GLTFLoader().load('/sim/model.glb', (gltf) => {
   const cb = new THREE.Box3().setFromObject(carriage);
   feedX = (cb.min.x + cb.max.x) / 2 - carriage.position.x + NEAR_X;      // feed position when the carriage is at home
   rodMesh = get('8mm-Steel-Rod_24');
-  // the view is about the winding: only the spindle, its bearings and the carriage with the wire feed are shown
-  gltf.scene.traverse((o) => { if (o.isMesh) o.visible = false; });
-  for (const part of [...spindle, ...SPINDLE_END_PARTS.map(get), carriage]) part?.traverse((o) => { o.visible = true; });
-  ends = [get('Rigid-Shaft-Coupler_19'), get('Shaft-Collar_27')].filter(Boolean); framed = false;
+  model = gltf.scene; framed = false;
   // the model has a 192.5 mm clear rod and 132.8 mm of reach: move its far end and far switch to the numbers typed in
   const far = SPINDLE_END_PARTS.map(get).filter(Boolean), sw = FAR_SWITCH.map(get).filter(Boolean);
   const near = NEAR_SWITCH.map(get).filter(Boolean), rail = get('MGN9-Guide-Rail-INACCURATE-HOLES_2'), feedAtModel = feedX;
@@ -254,6 +300,7 @@ $('run').onclick = () => {
   send(); buttons();
 };
 $('next').onclick = () => { if (job?.waiting) send(); };
+$('batch').onclick = () => { job = null; removeBobbins(); loadBatch(); $('run').disabled = false; $('run').click(); };
 $('stop').onclick = async () => { await api('/api/stop', { method: 'POST' }); if (job) { job.live = false; job.waiting = false; } buttons(); };
 
 async function poll() {
@@ -286,6 +333,8 @@ function stepDone(s) {
 }
 const fitted = () => job.fitted;
 function finished() {
+  job.finished = true;
+  if (loaded?.from === 'motor') { loaded.done += job.bobbins.length; describe(); }
   const turns = job.bobbins.reduce((n, b) => n + b.coil.turns_per_layer * b.coil.layer_count, 0);
   $('result').insertAdjacentHTML('beforeend', `<h2 class="ok">PASS</h2>${job.bobbins.length} bobbin${job.bobbins.length > 1 ? 's' : ''}, ${turns} turns`);
   play.t = TL.t[job.baseN] ?? 0; play.playing = true;
