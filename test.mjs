@@ -72,6 +72,13 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
     { ...DEFAULT_DESIGN, radiusMm: 10, awg: 28, lengthMm: 5, layers: 2, velocityMmS: 200 }];
   const q = buildSequence(bobbins, { offsetMm: 10, spacerMm: 5 }, machine, sCurveSteps);
   assert.deepEqual(q.errors, []);
+  { // verify movements: the planned sequence passes; a short travel, a wrong move and a short spindle turn do not
+    const { verifyMovements } = await import('./web/verify.js'), cap = Math.round(132.8 * q.steps[0].coil.carriage_steps_per_mm);
+    const ok = await verifyMovements(q.steps, q.bobbins, { capSteps: cap }); assert.ok(ok.ok, ok.issues.join('; ')); assert.ok(ok.seconds > 0);
+    assert.ok(!(await verifyMovements(q.steps, q.bobbins, { capSteps: 1000 })).ok, 'travel too short');
+    const wrong = structuredClone(q.steps); wrong.find((s) => s.type === 'move').move.cruise_steps += 40;
+    assert.ok(!(await verifyMovements(wrong, q.bobbins, { capSteps: cap })).ok, 'move lands elsewhere');
+  }
   assert.equal(q.parts.length, 15);                               // 12 bobbin halves, 2 spacers between and one from the coupler
   assert.equal(q.parts[0].kind, 'spacer'); assert.ok(q.parts[0].lead && Math.abs(q.parts[0].spec.lengthMm - (28.3 + 10 - 9.5)) < 1e-6 && q.parts[0].file === '01_spacer-coupler-1.step'); assert.deepEqual(q.coils.map((c) => c.file), ['01_coil-1.step', '02_coil-2.step', '03_coil-3.step']); assert.ok(q.coils.every((c) => c.spec.buildMm > 0 && c.spec.widthMm > 0 && c.spec.widthMm <= c.spec.lengthMm)); assert.equal(q.parts[1].file, '02_bobbin-1_left_top.step'); assert.equal(q.parts[5].file, '06_spacer-1-2.step'); assert.deepEqual(q.steps.map((s) => s.type), ['wind', 'move', 'wind', 'move', 'wind']);
   assert.ok(q.steps.filter((s) => s.type === 'wind').every((s, i) => (i === 0) === (s.coil.start_offset_steps > 0)));

@@ -8,6 +8,7 @@ import { buildWindFrame, buildMoveFrame } from '/sim/scurve.js';
 import { sequenceHeader } from './coil.js';
 import { download } from './cad.js';
 import { BASE_CSS, v } from './theme.js';
+import { verifyMovements } from './verify.js';
 
 /** How the bobbins sit on the rod: groove toward the wire feed, as in the simulator's model (eyelet 44 mm up, 27 mm in front). */
 const MOUNT = Math.atan2(27, 44);
@@ -37,6 +38,7 @@ const HTML = `
   <div class="col">
     <section><h2>Machine</h2>
       <div id="loaded"></div><div class="batch" id="batch"><button id="prev">◀ Previous batch</button><span id="which"></span><button id="nextb">Next batch ▶</button></div>
+      <p><button id="verify">Verify movements</button> <progress id="vprog" max="1" value="0" hidden></progress></p><div id="vres"></div>
       <p><button id="start">▶ Start</button></p><div id="note" class="hint">The hardware is not connected yet.</div>
     </section>
     <section><h2>Structs the firmware receives, in order</h2>
@@ -63,12 +65,15 @@ function dimension(g, x1, x2, y, from, label) {
 
 class SpindleView extends HTMLElement {
   #root; #settings = null; #seq = null;
+  /** The connected machine, when there is one: { homed: boolean, capSteps, home(): Promise<{capSteps}> }. None is connected yet. */
+  hardware = null;
   constructor() {
     super();
     this.#root = this.attachShadow({ mode: 'open' });
     this.#root.innerHTML = `<style>${BASE_CSS}${CSS}</style>${HTML}`;
     const $ = (id) => this.#root.getElementById(id);
     $('start').onclick = () => { $('note').textContent = 'Nothing was started: the hardware is not connected yet.'; $('note').className = 'warn'; };
+    $('verify').onclick = () => this.#verify();
     for (const [id, step] of [['prev', -1], ['nextb', 1]]) $(id).onclick = () => this.dispatchEvent(new CustomEvent('view-batch', { bubbles: true, composed: true, detail: { step } }));
     $('dljson').onclick = () => download('coils.json', JSON.stringify({ settings: this.#settings, steps: this.#seq.steps }, null, 1));
     $('dlh').onclick = () => download('coil_design.h', sequenceHeader(this.#seq.steps));
@@ -83,9 +88,29 @@ class SpindleView extends HTMLElement {
     $('batch').hidden = !(batch && batch.total > batch.size);
     if (batch) { $('which').textContent = `batch ${Math.floor(batch.done / batch.size) + 1} of ${Math.ceil(batch.total / batch.size)}`; $('prev').disabled = batch.done <= 0; $('nextb').disabled = batch.done + batch.size >= batch.total; }
     $('note').textContent = 'The hardware is not connected yet.'; $('note').className = 'hint';
-    for (const id of ['start', 'dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
+    for (const id of ['start', 'verify', 'dljson', 'dlh', 'dlbin']) $(id).disabled = !ok;
+    $('vres').textContent = ''; $('vprog').hidden = true;
     $('struct').textContent = describeStructs(seq.steps);
     this.#draw($('side'), false); this.#draw($('top'), true); this.#table($('table'));
+  }
+
+  /** Runs the planned movements against the machine's home and says whether they will work. Homes the hardware first if it has not homed. */
+  async #verify() {
+    const $ = (id) => this.#root.getElementById(id), res = $('vres'), bar = $('vprog'), btn = $('verify');
+    btn.disabled = true; bar.hidden = false; bar.value = 0; res.className = 'hint'; res.textContent = '';
+    try {
+      const spmm = this.#seq.steps.find((s) => s.coil).coil.carriage_steps_per_mm, hw = this.hardware;
+      let cap, from;
+      if (hw) {
+        if (!hw.homed) { res.textContent = 'Homing the hardware…'; await hw.home(); }
+        cap = hw.capSteps; from = 'the hardware’s home';
+      } else { cap = Math.round(this.#settings.reachMm * spmm); from = `the configured travel (${mm(this.#settings.reachMm)} mm): no hardware is connected to home`; }
+      const r = await verifyMovements(this.#seq.steps, this.#seq.bobbins, { capSteps: cap, progress: (f, text) => { bar.value = f; res.textContent = text; } });
+      res.className = r.ok ? 'ok' : 'err';
+      res.innerHTML = (r.ok ? `<b>✓ These movements will work</b> (about ${Math.round(r.seconds)} s of winding)<div class="hint">${r.notes.join(' ')} Checked against ${from}.</div>`
+        : `<b>✗ These movements will not work</b>${r.issues.map((i) => `<div>${i}</div>`).join('')}<div class="hint">Checked against ${from}.</div>`);
+    } catch (e) { res.className = 'err'; res.textContent = 'Could not verify: ' + e.message; }
+    finally { btn.disabled = false; }
   }
 
   /** Extents of bobbin i's finished coil as mounted: [lowest, highest] along the view's up direction. */
