@@ -1,0 +1,13 @@
+{
+  "name": "coil-designer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs && node test_cad.mjs"
+  },
+  "dependencies": {
+    "replicad": "^1.2.2",
+    "replicad-opencascadejs": "^1.2.1"
+  }
+}

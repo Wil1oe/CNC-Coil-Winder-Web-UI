@@ -12,3 +12,4 @@ sdkconfig
 sdkconfig.old
 node_modules/
 *.log
+*.bin
