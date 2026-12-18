@@ -51,6 +51,7 @@ const HTML = `
   </div>
   <svg id="shaft" viewBox="0 0 145 40"></svg>
   <button id="simulate" part="simulate" disabled>Export to sim ▶</button>
+  <div class="hint err" id="blockMsg" part="blockmsg"></div>
   </section>
   <section part="coil" id="s-coil">
   <h2>Coil</h2>
@@ -115,7 +116,7 @@ const svgAdd = (parent, tag, attrs) => { const e = document.createElementNS(NS, 
 const path = (pts) => 'M' + pts.map(([a, b]) => `${a.toFixed(2)},${(-b).toFixed(2)}`).join('L') + 'Z';
 
 class CoilBobbins extends HTMLElement {
-  #root; #settings; #selected = 0; #seq = null; #view = 30; #drag = null; #timer = 0; #exporting = false; #wip = false;
+  #root; #settings; #selected = 0; #seq = null; #view = 30; #drag = null; #timer = 0; #exporting = false; #wip = false; #block = '';
   #machine = { timer_hz: 1000000, mp_max: 2048, steps_per_rev: 800, carriage_steps_per_mm: 800 };
 
   constructor() {
@@ -136,6 +137,9 @@ class CoilBobbins extends HTMLElement {
   }
 
   set exportLabel(text) { this.#$('simulate').textContent = text; }
+  /** Why exporting is not possible right now (text from the page), or '' when it is. */
+  set exportBlock(text) { this.#block = text || ''; if (this.#seq) this.#gate(); }
+  #gate() { this.#$('simulate').disabled = this.#wip || !!this.#block || !this.#seq?.steps.length; this.#$('blockMsg').textContent = this.#block; }
   set exportWip(on) { const b = this.#$('simulate'); b.classList.toggle('wip', on); b.title = on ? 'Work in progress: exporting to the machine does not work yet' : ''; if (on) b.disabled = true; this.#wip = on; }
   get machine() { return this.#machine; }
   set machine(m) { this.#machine = m; if (this.#seq) this.#rebuild(); }
@@ -186,7 +190,7 @@ class CoilBobbins extends HTMLElement {
     localStorage[this.#key] = JSON.stringify(this.#settings);
     this.#seq = buildSequence(this.#settings.bobbins, this.#settings, this.#machine, sCurveSteps);
     this.#drawList(); this.#drawShaft(); this.#drawSection(); this.#drawStats(); this.#drawExports();
-    this.#$('simulate').disabled = this.#wip || !this.#seq.steps.length;
+    this.#gate();
     this.#emit('coil-change');
   }
   #emit(name) {

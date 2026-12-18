@@ -70,7 +70,14 @@ $('tabCoil').onclick = () => showTab('coil'); $('tabMotor').onclick = () => show
 $('subWind').onclick = () => showTab('coil', 'wind'); $('subForce').onclick = () => showTab('coil', 'force');
 
 let constants = '';
+/** Exporting needs a complete setup: every pin wired once and every number in range. */
+function gateExports() {
+  const errors = setupUi.errors, why = errors.length
+    ? `The setup is not complete. Go to the Setup tab and fix: ${errors.slice(0, 3).join('; ')}${errors.length > 3 ? `; and ${errors.length - 3} more` : ''}.` : '';
+  bobbinsUi.exportBlock = motorUi.exportBlock = why;
+}
 function machineChanged() {
+  gateExports();
   const m = setupUi.machine;
   if (sim) last.configure(setupUi.config);
   if (!m || JSON.stringify(m) === constants) return;

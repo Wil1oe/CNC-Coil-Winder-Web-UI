@@ -256,6 +256,12 @@ for (const [d, ok] of [[{ radiusMm: 4 }, true], [{ radiusMm: 3.5 }, false], [{ r
     const r = M.coilShapeFor({ ...p, type: 'radial' }, design);
     assert.equal(r.shape, 'rect'); assert.ok(Math.abs(r.rectLengthMm + 2 * h - p.coilLengthMm) < 0.02 && Math.abs(r.rectHeightMm + 2 * h - p.coilHeightMm) < 0.02);
     assert.ok(!M.solveMotor({ ...design, ...r }, { ...p, type: 'radial' }).errors.length);
+    // the outrunner's coils point at the shaft: a long winding is capped so the inner ends clear each other
+    const capped = M.coilShapeFor({ ...p, type: 'radial', rotor: 'outrunner' }, { ...design, lengthMm: 60 });
+    assert.ok(capped.lengthMm > 1 && capped.lengthMm < 60, `cap ${capped.lengthMm}`);
+    const fit = M.solveMotor({ ...design, ...capped }, { ...p, type: 'radial', rotor: 'outrunner' });
+    assert.ok(!fit.errors.length && !(fit.overlap > 0), `still overlaps ${fit.overlap}`);
+    assert.ok(M.coilShapeFor({ ...p, type: 'radial', rotor: 'outrunner', radiusMm: 8 }, design).error, 'radius too small for the coils');
   }
   console.log(`motor ok: ${(s.torque * 1000).toFixed(1)} mNm, ${s.kv.toFixed(0)} rpm/V`);
 }

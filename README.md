@@ -49,6 +49,7 @@ The Force page estimates the force between the coil and an iron or magnet piece.
 
 ![Firmware testing tab, part way through a two-bobbin wind](docs/ui.png)
 
+The export button is disabled, with a note, until the Setup tab is complete (every pin wired once, every number in range) and, on the Motor design tab, until neighbouring coils clear each other.
 Without `--sim` the export button is struck through and marked WIP: exporting to the machine does not work yet.
 The export button on the Coil and Motor design tabs loads the designed coils into the last tab. Motor coils are wound in batches, as
 many at a time as fit on the shaft. Before anything is exported, the last tab follows the bobbins on the Coil tab.

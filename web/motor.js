@@ -36,7 +36,14 @@ export function coilShapeFor(p, design) {
   }
   const length = p.coilLengthMm - 2 * h, height = p.coilHeightMm - 2 * h;
   if (!(length > 0 && height > 0)) return { error: `the winding (${h.toFixed(1)} mm thick) is thicker than the coil is long or high` };
-  return { shape: 'rect', rectLengthMm: round(length), rectHeightMm: round(height), filletMm: corner };
+  const patch = { shape: 'rect', rectLengthMm: round(length), rectHeightMm: round(height), filletMm: corner };
+  if (p.rotor !== 'inrunner' && p.coils >= 3) {
+    // an outrunner's coils point at the shaft: the inner ends must still clear each other, which caps how long the winding may be
+    const room = p.radiusMm - p.gapMm - p.coilHeightMm / (2 * Math.sin(Math.PI / p.coils)), cap = Math.floor(room * 10) / 10;
+    if (!(cap >= 1)) return { error: `${p.coils} coils ${p.coilHeightMm} mm high cannot fit round a radius of ${p.radiusMm} mm: use fewer coils, a lower coil or a larger radius` };
+    if (+design.lengthMm > cap) patch.lengthMm = cap;
+  }
+  return patch;
 }
 
 /** Magnet count and size that fit a whole number of periods round the circle. */
@@ -253,7 +260,7 @@ export function solveMotor(design, p) {
   if (ambient + riseC > 130) notes.push('the estimated coil temperature is above common enamel ratings');
   if (p.stator === 'iron') notes.push('iron teeth: figures are rough, and cogging torque is not estimated');
   return {
-    errors: [], notes, el, layout, plan, balanced, I, sine, curves, flux, ph,
+    errors: [], notes, overlap, el, layout, plan, balanced, I, sine, curves, flux, ph,
     speedMs: omega * p.radiusMm / 1000, electricalHz: omegaE / TAU,
     torque: T, ripple, emfPeak: E, linePeak, kv, kt: sine && I > 0 ? T / I : amp * pp * 1.5,
     noLoadRpm: kv * p.volts, phaseR: Rph, phaseL: Lph, copper, mech, efficiency: mech > 0 ? mech / (mech + copper) : 0,

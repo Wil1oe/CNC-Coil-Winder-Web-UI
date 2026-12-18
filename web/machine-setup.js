@@ -99,6 +99,8 @@ class MachineSetup extends HTMLElement {
     mech.spacingMm = Math.round((num(s.reachMm, REACH_MM) + num(c.fw.backoffMm, 3)) * 1000) / 1000;
     return { ...c, mech };
   }
+  /** What is missing or wrong in the wiring and numbers, as sentences (empty when the machine can be driven). */
+  get errors() { return deriveFirmware(this.config).errors; }
   /** What a coil designer needs to build structs for this wiring, or null if the wiring is not usable. */
   get machine() {
     const d = deriveFirmware(this.config);

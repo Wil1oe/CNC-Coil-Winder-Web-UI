@@ -75,6 +75,7 @@ const HTML = `
       <label>Current limit (A) <input id="f_ampLimit" type="number" step="0.1" title="peak per phase"></label>
       <label>Ambient (°C) <input id="f_ambientC" type="number" step="1"></label>
       <button id="simulate" disabled>Export to sim ▶</button>
+      <div class="hint err" id="blockMsg"></div>
       <div class="hint">Winds this motor's coils in the firmware simulator, as many at a time as fit on the shaft.</div>
     </section>
     <section id="result" part="result" style="padding-top:0"></section>
@@ -83,7 +84,7 @@ const HTML = `
 const fit = (c) => { const r = window.devicePixelRatio || 1, w = c.parentNode.clientWidth, h = c.parentNode.clientHeight; c.width = w * r; c.height = h * r; const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return [g, w, h]; };
 
 class CoilMotor extends HTMLElement {
-  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #used = this.#design; #s = null; #wip = false; #timer = 0; #frame = 0; #x = 0; #last = 0; #paused = false; #plots = [];
+  #root; #p = null; #design = { ...DEFAULT_DESIGN }; #used = this.#design; #s = null; #wip = false; #block = ''; #timer = 0; #frame = 0; #x = 0; #last = 0; #paused = false; #plots = [];
 
   constructor() {
     super();
@@ -120,6 +121,13 @@ class CoilMotor extends HTMLElement {
   disconnectedCallback() { cancelAnimationFrame(this.#frame); }
   get design() { return { ...this.#design }; }
   set exportLabel(text) { this.#$('simulate').textContent = text; }
+  /** Why exporting is not possible right now (text from the page), or '' when it is. */
+  set exportBlock(text) { this.#block = text || ''; this.#gate(); }
+  #gate() {
+    const s = this.#s, why = this.#block || (s?.overlap > 0 ? `Neighbouring coils overlap by ${s.overlap.toFixed(1)} mm: use fewer coils, a lower coil, a shorter winding or a larger radius.` : '');
+    this.#$('simulate').disabled = this.#wip || !!why || !s;
+    this.#$('blockMsg').textContent = why;
+  }
   set exportWip(on) { const b = this.#$('simulate'); b.classList.toggle('wip', on); b.title = on ? 'Work in progress: exporting to the machine does not work yet' : ''; if (on) b.disabled = true; this.#wip = on; }
   set design(d) {
     const next = { ...DEFAULT_DESIGN, ...d };
@@ -139,7 +147,8 @@ class CoilMotor extends HTMLElement {
     this.#$('radiusLabel').textContent = p.type === 'axial' ? 'Coil circle radius (mm)' : 'Air-gap radius (mm)';
     this.#$('depthLabel').textContent = p.type === 'axial' ? 'Magnet radial length (mm)' : 'Magnet axial length (mm)';
     const want = p.autoShape === 'motor' ? coilShapeFor(p, this.#design) : null;
-    this.#$('shapeInfo').innerHTML = want?.error ? `<span class="err">${want.error}</span>` : want ? `The bobbin is ${want.shape === 'trapezoid' ? `a trapezoid ${want.trapInnerMm} to ${want.trapOuterMm} mm wide and ${want.trapHeightMm} mm high` : `a rounded rectangle ${want.rectLengthMm} by ${want.rectHeightMm} mm`}; the finished coil fills the space.`
+    const capped = want && !want.error && want.lengthMm !== undefined;
+    this.#$('shapeInfo').innerHTML = want?.error ? `<span class="err">${want.error}</span>` : want ? `The bobbin is ${want.shape === 'trapezoid' ? `a trapezoid ${want.trapInnerMm} to ${want.trapOuterMm} mm wide and ${want.trapHeightMm} mm high` : `a rounded rectangle ${want.rectLengthMm} by ${want.rectHeightMm} mm`}; the finished coil fills the space.${capped ? ` The winding length is capped at ${want.lengthMm} mm so the inner ends of neighbouring coils clear each other.` : ''}`
       : 'The bobbin keeps the shape drawn on the left.';
     if (want && !want.error && Object.entries(want).some(([k, x]) => this.#design[k] !== x)) {
       this.dispatchEvent(new CustomEvent('motor-shape', { bubbles: true, composed: true, detail: want }));
@@ -147,7 +156,7 @@ class CoilMotor extends HTMLElement {
     this.#used = want && !want.error ? { ...this.#design, ...want } : this.#design;
     const s = solveMotor(this.#used, p);                              // the page changes the bobbin and it comes back through .design
     this.#s = s.errors.length ? null : s;
-    this.#$('simulate').disabled = this.#wip || !this.#s;
+    this.#gate();
     this.#$('result').innerHTML = this.#s ? this.#report(s) : `<h2>Motor</h2><div class="err">${s.errors.join('<br>')}</div>`;
     this.#paint();                                                   // after the report: it can change the width
   }
